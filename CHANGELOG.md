@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.4](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.3...v0.1.0-alpha.4) - 2026-12-02
+
+### Added
+
+- add background remote images with cache and security limits ([#14](https://github.com/sjtwc/mdr/pull/14))
+- use terminal cell metrics for image boxes ([#13](https://github.com/sjtwc/mdr/pull/13))
+- add Kitty graphics, local images, and help overlay ([#11](https://github.com/sjtwc/mdr/pull/11))
+
 ### Added
 
 - Local PNG/JPEG/WebP/GIF images rendered through the Kitty graphics protocol on
