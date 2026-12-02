@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.4...v0.1.0-alpha.5) - 2026-12-02
+
+### Added
+
+- add Nvim-style navigation, search, TOC, and links ([#17](https://github.com/sjtwc/mdr/pull/17))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.4 ([#15](https://github.com/sjtwc/mdr/pull/15))
+
 ### Added
 
 - Focus-line navigation with Nvim-style motions: `j`/`k`, `Ctrl-d`/`Ctrl-u`,
