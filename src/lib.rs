@@ -1,7 +1,13 @@
 //! Core library for `mdr`.
-//!
-//! The viewer is currently a scaffold. The library will grow the document IR,
-//! layout engine, renderer, and Kitty transport in subsequent milestones.
+
+pub mod app;
+pub mod cli;
+pub mod config;
+pub mod options;
+pub mod render;
+pub mod source;
+pub mod term;
+pub mod ui;
 
 /// The crate version, as reported by `mdr --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

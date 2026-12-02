@@ -21,7 +21,15 @@ name = "mdr"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1.0.105"
 clap = { version = "4.5", features = ["derive"] }
+comrak = { version = "0.55.0", default-features = false }
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
+serde = { version = "1.0.229", features = ["derive"] }
+signal-hook = "0.3.18"
+textwrap = "0.16.2"
+toml = "1.2.3"
+unicode-width = "0.2.3"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -45,4 +53,8 @@ strip = "symbols"
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+[dev-dependencies]
+portable-pty = "0.9.0"
+tempfile = "3.27.0"
 # Do not use panic = "abort": terminal cleanup relies on Drop guards.
