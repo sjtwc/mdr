@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletion, plus a session registry that removes offscreen placements.
 - Image resolution relative to the document, decode and prescale, aspect-preserving
   cell boxes capped at 30 rows, and centered captions.
+- Terminal cell pixel metrics from crossterm when available, with an 8×17 fallback.
 - Help overlay (`?`), half-page scrolling (`d`/`u`), and a text-only images warning
   in the status bar.
 

@@ -22,7 +22,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::Document,
-    image::{ImageAsset, ImageMap},
+    image::{CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap},
     kitty::{self, Registry, SourceRect},
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind},
     render::paint,
@@ -46,6 +46,7 @@ pub fn run_tui(
 ) -> Result<()> {
     let _guard = TerminalGuard::enter()?;
     let (columns, rows) = terminal::size().context("failed to read the terminal size")?;
+    let (cell_width, cell_height) = cell_metrics();
     let mut app = App::new(
         document,
         images,
@@ -53,6 +54,8 @@ pub fn run_tui(
         width_cap,
         images_enabled,
         graphics,
+        cell_width,
+        cell_height,
         theme,
         text_sizing,
     );
@@ -73,6 +76,8 @@ struct App<'a> {
     screen_width: u16,
     images_enabled: bool,
     graphics: bool,
+    cell_width: u32,
+    cell_height: u32,
     registry: Registry,
     text_sizing: bool,
     help: bool,
@@ -87,6 +92,8 @@ impl<'a> App<'a> {
         width_cap: u16,
         images_enabled: bool,
         graphics: bool,
+        cell_width: u32,
+        cell_height: u32,
         theme: &'a Theme,
         text_sizing: bool,
     ) -> Self {
@@ -104,6 +111,8 @@ impl<'a> App<'a> {
             screen_width: 80,
             images_enabled,
             graphics,
+            cell_width,
+            cell_height,
             registry: Registry::new(),
             text_sizing,
             help: false,
@@ -167,6 +176,9 @@ impl<'a> App<'a> {
 
     fn reflow(&mut self, columns: u16) {
         let anchor = self.visible_anchor();
+        let (cell_width, cell_height) = cell_metrics();
+        self.cell_width = cell_width;
+        self.cell_height = cell_height;
         self.screen_width = columns.max(1);
         let available = usize::from(columns.saturating_sub(2)).max(10);
         let width = available.min(usize::from(self.width_cap)).max(10);
@@ -179,6 +191,8 @@ impl<'a> App<'a> {
                 images_enabled: self.images_enabled,
                 graphics: self.graphics,
                 images: Some(self.images),
+                cell_width: self.cell_width,
+                cell_height: self.cell_height,
                 styled: true,
                 theme: self.theme,
             },
@@ -409,6 +423,19 @@ fn install_signal_handlers(interrupt: &Arc<AtomicBool>) {
 
 #[cfg(not(unix))]
 fn install_signal_handlers(_interrupt: &Arc<AtomicBool>) {}
+
+fn cell_metrics() -> (u32, u32) {
+    if let Ok(size) = terminal::window_size() {
+        if size.columns > 0 && size.rows > 0 && size.width > 0 && size.height > 0 {
+            let width = u32::from(size.width) / u32::from(size.columns);
+            let height = u32::from(size.height) / u32::from(size.rows);
+            if width > 0 && height > 0 {
+                return (width, height);
+            }
+        }
+    }
+    (CELL_WIDTH, CELL_HEIGHT)
+}
 
 const HELP_LINES: &[&str] = &[
     "mdr — reader help",

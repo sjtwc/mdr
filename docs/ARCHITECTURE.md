@@ -44,7 +44,8 @@ Local images are prepared before layout:
    as PNG. Remote and unreadable images are skipped and fall back to captions.
 3. `layout` turns an image into `LineKind::Graphic` rows. Each row carries the
    image ID, placement ID, cell box, and row offset. The box preserves aspect
-   ratio, is centered in the article, and is capped at 30 rows.
+   ratio using terminal cell metrics when available (fallback 8×17 px), is
+   centered in the article, and is capped at 30 rows.
 4. The TUI transmits each image once, places only visible rows, crops the source
    rectangle when the user scrolls into the middle of an image, and deletes
    offscreen placements. Exit and panic paths emit a delete-all command.

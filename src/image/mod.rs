@@ -155,13 +155,24 @@ fn encode_png(image: &DynamicImage) -> Result<Vec<u8>> {
 }
 
 /// Choose a cell box that preserves aspect ratio and stays within the article.
+///
+/// `cell_width` and `cell_height` are the terminal's pixel metrics. Callers pass
+/// `CELL_WIDTH`/`CELL_HEIGHT` when the terminal reports zeros.
 #[must_use]
-pub fn display_box(asset: &ImageAsset, max_width: usize, max_rows: usize) -> (usize, usize) {
+pub fn display_box(
+    asset: &ImageAsset,
+    max_width: usize,
+    max_rows: usize,
+    cell_width: u32,
+    cell_height: u32,
+) -> (usize, usize) {
     let max_width = max_width.max(1);
     let max_rows = max_rows.max(1);
+    let cell_width = cell_width.max(1);
+    let cell_height = cell_height.max(1);
     let natural_columns = asset
         .pixel_width
-        .div_ceil(CELL_WIDTH)
+        .div_ceil(cell_width)
         .max(1)
         .try_into()
         .unwrap_or(max_width);
@@ -169,11 +180,11 @@ pub fn display_box(asset: &ImageAsset, max_width: usize, max_rows: usize) -> (us
 
     let aspect = f64::from(asset.pixel_height) / f64::from(asset.pixel_width);
     let mut rows =
-        (columns as f64 * f64::from(CELL_WIDTH) / f64::from(CELL_HEIGHT) * aspect).ceil() as usize;
+        (columns as f64 * f64::from(cell_width) / f64::from(cell_height) * aspect).ceil() as usize;
 
     if rows > max_rows {
         rows = max_rows;
-        columns = (rows as f64 * f64::from(CELL_HEIGHT) / f64::from(CELL_WIDTH) / aspect).floor()
+        columns = (rows as f64 * f64::from(cell_height) / f64::from(cell_width) / aspect).floor()
             as usize;
     }
 
@@ -203,12 +214,12 @@ mod tests {
     #[test]
     fn display_box_preserves_aspect_and_caps_rows() {
         let wide = asset(1600, 900);
-        let (columns, rows) = display_box(&wide, 80, 30);
+        let (columns, rows) = display_box(&wide, 80, 30, 8, 17);
         assert_eq!(columns, 80);
         assert!(rows > 15 && rows <= 30);
 
         let tall = asset(1000, 4000);
-        let (columns, rows) = display_box(&tall, 80, 30);
+        let (columns, rows) = display_box(&tall, 80, 30, 8, 17);
         assert_eq!(rows, 30);
         assert!(columns < 20);
     }

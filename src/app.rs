@@ -87,6 +87,8 @@ fn write_stream(input: &DocumentInput, config: &Config, styled: bool) -> Result<
             images_enabled: config.images.enabled,
             graphics: false,
             images: None,
+            cell_width: image::CELL_WIDTH,
+            cell_height: image::CELL_HEIGHT,
             styled,
             theme: &theme,
         },
