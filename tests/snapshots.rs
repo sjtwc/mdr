@@ -58,6 +58,8 @@ fn render(theme: &Theme, styled: bool, text_sizing: bool, width: usize) -> Strin
             images_enabled: true,
             graphics: false,
             images: None,
+            pending: None,
+            max_image_rows: 30,
             cell_width: 8,
             cell_height: 17,
             styled,

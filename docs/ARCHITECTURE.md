@@ -36,19 +36,32 @@ syntax theme.
 
 ## Graphics pipeline
 
-Local images are prepared before layout:
+Images are prepared before layout:
 
 1. `doc` keeps block-level `Image` nodes with alt text and source paths.
 2. `image::prepare` resolves local paths relative to the document, decodes PNG,
    JPEG, WebP, and GIF (first frame), prescales large images, and re-encodes them
-   as PNG. Remote and unreadable images are skipped and fall back to captions.
-3. `layout` turns an image into `LineKind::Graphic` rows. Each row carries the
+   as PNG. Unreadable images fall back to captions.
+3. Remote `https://` images are checked against the disk cache first. Cache misses
+   are queued for a three-worker background fetch; the layout shows a loading
+   placeholder until the result arrives, then reflows.
+4. Remote fetches are HTTPS-only by default, reject loopback/private/link-local
+   addresses, enforce a timeout, a 3-redirect limit, a response-size cap, an image
+   content-type allowlist, and a pixel-count cap. Bytes are sniffed against the
+   actual image magic, so mislabeled URLs still work.
+5. `layout` turns an image into `LineKind::Graphic` rows. Each row carries the
    image ID, placement ID, cell box, and row offset. The box preserves aspect
    ratio using terminal cell metrics when available (fallback 8×17 px), is
-   centered in the article, and is capped at 30 rows.
-4. The TUI transmits each image once, places only visible rows, crops the source
+   centered in the article, and is capped by the configured row limit.
+6. The TUI transmits each image once, places only visible rows, crops the source
    rectangle when the user scrolls into the middle of an image, and deletes
-   offscreen placements. Exit and panic paths emit a delete-all command.
+   offscreen placements. Exit and panic paths emit a delete-all command. Redraws
+   clear text with per-line erase sequences rather than `ESC[2J`, because the full
+   clear also clears Kitty images.
+
+Successful remote images are cached as PNG under
+`$XDG_CACHE_HOME/mdr/remote` (or `~/.cache/mdr/remote`), keyed by a SHA-256 of the
+URL. The cache is pruned by modification time to the configured size limit.
 
 Kitty and Ghostty are detected from the environment (`KITTY_WINDOW_ID`, `TERM`,
 `TERM_PROGRAM`). `MDR_GRAPHICS=1` forces graphics for tests; tmux disables them by
@@ -86,7 +99,7 @@ it falls back to stream mode.
 | `render` | lines, SGR, OSC 8, OSC 66, stream/screen painters |
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
-| `image` | local resolution, decode, prescale, PNG encoding |
+| `image` | local/remote resolution, decode, prescale, cache, PNG encoding |
 | `ui` | event loop, input, scroll, help, graphics placement, cleanup |
 | `headless` (planned) | plain text and captions |
 
@@ -145,13 +158,16 @@ Ghostty are detected from the environment.
 ## Images
 
 - Local images resolve relative to the Markdown file.
-- Remote images are HTTPS-only by default, visible-first, size/timeout limited, and
-  cached.
-- Decode raster formats with `image`; SVG with `resvg`; GIFs use the first frame in
-  v1.
-- Prescale to the display box before transmitting.
-- Bounded memory and disk caches.
-- Every image has an alt-text/caption fallback.
+- Remote images are HTTPS-only by default, fetched in the background, size/timeout
+  limited, content-type filtered, and cached on disk.
+- Raster formats use `image`; SVG and Mermaid are later milestones. GIFs use the
+  first frame in v1.
+- Prescale to a bounded pixel size, then let Kitty scale to the cell box.
+- Bounded disk cache under the user cache directory.
+- Every image has an alt-text/caption fallback and a loading placeholder.
+- `--offline` disables new network requests but still uses the disk cache.
+- `MDR_ALLOW_PRIVATE_NETWORK=1` opts into loopback/private-network fetches for
+  intranet documents.
 
 ## tmux
 
@@ -162,7 +178,9 @@ fallback. Passthrough is a later milestone.
 ## Testing
 
 Protocol encoders, image decoding, layout, wrapping, tables, and links are
-unit-tested. Rendered output uses `insta` snapshots. TUI startup, piped stdin,
-help, graphics transmission/cleanup, and resize behavior use PTY tests; the
-graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and delete
-sequences. Real Kitty/Ghostty rendering remains a manual matrix.
+unit-tested. Remote fetching is tested against a local HTTP server, including
+content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
+ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
+startup, piped stdin, help, graphics transmission/cleanup, and resize behavior use
+PTY tests; the graphics test forces `MDR_GRAPHICS=1` and checks transmit, place,
+and delete sequences. Real Kitty/Ghostty rendering remains a manual matrix.

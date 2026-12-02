@@ -1,9 +1,10 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, Write},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, TryRecvError},
     },
     time::Duration,
 };
@@ -22,7 +23,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::Document,
-    image::{CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap},
+    image::{CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap, PreparedImages, RemoteResult},
     kitty::{self, Registry, SourceRect},
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind},
     render::paint,
@@ -36,11 +37,12 @@ const SCROLL_POLL: Duration = Duration::from_millis(100);
 #[allow(clippy::too_many_arguments)]
 pub fn run_tui(
     document: &Document,
-    images: &ImageMap,
+    prepared: PreparedImages,
     name: &str,
     width_cap: u16,
     images_enabled: bool,
     graphics: bool,
+    max_image_rows: usize,
     theme: &Theme,
     text_sizing: bool,
 ) -> Result<()> {
@@ -49,11 +51,12 @@ pub fn run_tui(
     let (cell_width, cell_height) = cell_metrics();
     let mut app = App::new(
         document,
-        images,
+        prepared,
         name,
         width_cap,
         images_enabled,
         graphics,
+        max_image_rows,
         cell_width,
         cell_height,
         theme,
@@ -65,8 +68,11 @@ pub fn run_tui(
 
 struct App<'a> {
     document: &'a Document,
-    images: &'a ImageMap,
-    image_by_id: HashMap<u32, &'a ImageAsset>,
+    images: ImageMap,
+    image_by_id: HashMap<u32, Arc<ImageAsset>>,
+    pending: HashSet<String>,
+    remote_rx: Option<Receiver<RemoteResult>>,
+    failed_images: usize,
     theme: &'a Theme,
     name: String,
     lines: Vec<Line>,
@@ -76,6 +82,7 @@ struct App<'a> {
     screen_width: u16,
     images_enabled: bool,
     graphics: bool,
+    max_image_rows: usize,
     cell_width: u32,
     cell_height: u32,
     registry: Registry,
@@ -87,21 +94,33 @@ impl<'a> App<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
         document: &'a Document,
-        images: &'a ImageMap,
+        prepared: PreparedImages,
         name: &str,
         width_cap: u16,
         images_enabled: bool,
         graphics: bool,
+        max_image_rows: usize,
         cell_width: u32,
         cell_height: u32,
         theme: &'a Theme,
         text_sizing: bool,
     ) -> Self {
-        let image_by_id = images.values().map(|asset| (asset.id, asset)).collect();
+        let PreparedImages {
+            images,
+            pending,
+            receiver,
+        } = prepared;
+        let image_by_id = images
+            .values()
+            .map(|asset| (asset.id, Arc::clone(asset)))
+            .collect();
         Self {
             document,
             images,
             image_by_id,
+            pending,
+            remote_rx: receiver,
+            failed_images: 0,
             theme,
             name: name.to_string(),
             lines: Vec::new(),
@@ -111,6 +130,7 @@ impl<'a> App<'a> {
             screen_width: 80,
             images_enabled,
             graphics,
+            max_image_rows,
             cell_width,
             cell_height,
             registry: Registry::new(),
@@ -127,6 +147,10 @@ impl<'a> App<'a> {
         loop {
             if interrupt.load(Ordering::Relaxed) {
                 return self.finish();
+            }
+            if self.drain_remote() {
+                self.reflow(self.screen_width);
+                dirty = true;
             }
             if dirty {
                 self.draw(rows)?;
@@ -190,7 +214,9 @@ impl<'a> App<'a> {
                 text_sizing: self.text_sizing,
                 images_enabled: self.images_enabled,
                 graphics: self.graphics,
-                images: Some(self.images),
+                images: Some(&self.images),
+                pending: Some(&self.pending),
+                max_image_rows: self.max_image_rows,
                 cell_width: self.cell_width,
                 cell_height: self.cell_height,
                 styled: true,
@@ -217,13 +243,63 @@ impl<'a> App<'a> {
             .map(|line| line.plain_text().chars().take(32).collect())
     }
 
+    fn drain_remote(&mut self) -> bool {
+        let mut results = Vec::new();
+        let mut disconnected = false;
+        if let Some(receiver) = &self.remote_rx {
+            loop {
+                match receiver.try_recv() {
+                    Ok(result) => results.push(result),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.remote_rx = None;
+        }
+
+        let changed = !results.is_empty();
+        for result in results {
+            self.apply_remote(result);
+        }
+        changed
+    }
+
+    fn apply_remote(&mut self, result: RemoteResult) {
+        self.pending.remove(&result.source);
+        match result.result {
+            Ok(asset) => {
+                let id = asset.id;
+                let source = asset.source.clone();
+                let asset = Arc::new(asset);
+                self.images.insert(source, Arc::clone(&asset));
+                self.image_by_id.insert(id, asset);
+            }
+            Err(_) => {
+                self.failed_images = self.failed_images.saturating_add(1);
+            }
+        }
+    }
+
     fn draw(&mut self, rows: u16) -> Result<()> {
         let mut stdout = io::stdout();
         let content_height = usize::from(rows.saturating_sub(1));
         let max_scroll = self.max_scroll(content_height);
         let scroll = self.scroll.min(max_scroll);
 
-        queue!(stdout, MoveTo(0, 0), Clear(ClearType::All))?;
+        // `ClearType::All` (ESC[2J) also clears Kitty images. Clear each line
+        // instead so placements survive redraws and resize reflow.
+        for row in 0..content_height {
+            queue!(
+                stdout,
+                MoveTo(0, u16::try_from(row).unwrap_or(u16::MAX)),
+                Clear(ClearType::CurrentLine)
+            )?;
+        }
         let left = usize::from(self.screen_width).saturating_sub(self.article_width) / 2;
         let mut screen_row = 0;
         let mut line_index = scroll;
@@ -285,11 +361,11 @@ impl<'a> App<'a> {
         let Some(asset) = self.image_by_id.get(&cell.image_id) else {
             return Ok(());
         };
-        for command in self.registry.transmit(asset.id, &asset.png) {
+        for command in self.registry.transmit(asset.id, asset.png.as_slice()) {
             queue!(stdout, Print(command))?;
         }
 
-        let source = crop_rect(asset, cell, image_rows);
+        let source = crop_rect(asset.as_ref(), cell, image_rows);
         let placement = kitty::place(
             cell.image_id,
             cell.placement_id,
@@ -316,6 +392,12 @@ impl<'a> App<'a> {
             .checked_div(max_scroll)
             .unwrap_or(100);
         let mut status = format!(" {}  {}% ", self.name, percent.min(100));
+        if !self.pending.is_empty() {
+            status.push_str(&format!("{} loading  ", self.pending.len()));
+        }
+        if self.failed_images > 0 {
+            status.push_str(&format!("{} image failed  ", self.failed_images));
+        }
         if self.images_enabled && !self.graphics {
             status.push_str("images: text only  ");
         }
@@ -522,7 +604,7 @@ mod tests {
     fn asset() -> ImageAsset {
         ImageAsset {
             id: 1,
-            source: std::path::PathBuf::from("pic.png"),
+            source: "pic.png".to_string(),
             pixel_width: 320,
             pixel_height: 200,
             png: Vec::new(),

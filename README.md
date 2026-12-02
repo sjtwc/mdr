@@ -6,9 +6,9 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M2 graphics.** The CLI, document IR, layout engine, theme system,
-> syntax highlighting, full-screen reader, and local Kitty graphics are in place.
-> Remote images, search, TOC, and watch are upcoming.
+> **Status: M4 remote images.** The CLI, document IR, layout engine, theme system,
+> syntax highlighting, full-screen reader, local and remote Kitty graphics, and
+> disk cache are in place. SVG, Mermaid, search, TOC, and watch are upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -27,11 +27,13 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
 - Local PNG, JPEG, WebP, and GIF images render through Kitty graphics on Kitty and
   Ghostty; other terminals show captions.
+- Remote HTTPS images load in the background with a loading placeholder, are
+  cached under `~/.cache/mdr/remote`, and fall back to captions on failure.
 - `?` opens the help overlay; `d`/`u` scroll by half a page.
 
 ## Planned features
 
-- Remote HTTPS images, SVG rendering, and Mermaid diagrams.
+- SVG rendering and Mermaid diagrams.
 - Search, table of contents, and keyboard/mouse link opening.
 - File watch/reload with anchored scroll position.
 - Better table cell formatting and nested callouts.
@@ -65,7 +67,14 @@ mdr --print --force-ansi README.md | less -R
 mdr --theme light README.md   # explicit light or dark palette
 mdr --text-sizing off README.md  # disable OSC 66 heading scaling
 mdr --no-images README.md     # captions only, no graphics
+mdr --offline README.md       # never fetch remote images
+mdr --allow-http README.md    # permit plain-HTTP image URLs
 ```
+
+Remote images are HTTPS-only by default, capped by timeout, response size, and
+pixel count, limited to image content types, and fetched through a three-worker
+background pool. Loopback and private-network URLs are rejected unless
+`MDR_ALLOW_PRIVATE_NETWORK=1` is set.
 
 OSC 66 heading scaling is enabled automatically on Kitty and Ghostty, disabled
 under tmux, and can be forced with `--text-sizing on` or `MDR_TEXT_SIZING=1`.
