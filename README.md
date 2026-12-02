@@ -1,9 +1,13 @@
 # mdr
 
+[![CI](https://github.com/sjtwc/mdr/actions/workflows/ci.yml/badge.svg)](https://github.com/sjtwc/mdr/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/mdr-cli.svg)](https://crates.io/crates/mdr-cli)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: early scaffold.** The project structure and development pipeline are
-> in place; the viewer itself is not implemented yet.
+> **Status: early alpha.** The project structure, CI, and release pipeline are in
+> place; the viewer itself is not implemented yet.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -23,10 +27,17 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 
 ## Install
 
-Not published yet. Once the first alpha is out:
+The first alpha is published:
 
 ```bash
-cargo install mdr-cli
+cargo install mdr-cli --version 0.1.0-alpha.1
+```
+
+Or use the release installer:
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.1/mdr-cli-installer.sh | sh
 ```
 
 The crate is `mdr-cli`; the installed binary is `mdr`.
@@ -42,8 +53,8 @@ mdr README.md > out.txt       # plain text, no escape leakage
 
 ## Development
 
-Requirements: Rust stable, `just`, `lefthook`, `cargo-nextest`, `cargo-deny`, and
-`cargo-insta`.
+Requirements: Rust stable, `just`, `lefthook`, `cargo-nextest`, `cargo-deny`,
+`cargo-insta`, and optionally `actionlint` for workflow validation.
 
 ```bash
 lefthook install

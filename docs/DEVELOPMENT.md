@@ -8,11 +8,12 @@
 - `cargo-nextest`
 - `cargo-deny`
 - `cargo-insta`
+- `actionlint` (optional, for workflow validation)
 
 macOS:
 
 ```bash
-brew install just lefthook cargo-nextest cargo-deny cargo-insta
+brew install just lefthook cargo-nextest cargo-deny cargo-insta actionlint
 ```
 
 Install the Git hooks once per clone:
@@ -30,6 +31,7 @@ just fmt             # format
 just lint            # clippy with -D warnings
 just test            # nextest + doctests
 just deny            # cargo-deny
+just lint-actions    # actionlint for GitHub workflows
 just run -- --help   # run the binary
 just build           # release binary at target/release/mdr
 just doctor          # verify required tools are installed
@@ -83,12 +85,36 @@ Use `MDR_CONFIG` to point at a temporary config while testing.
 
 ## Release process
 
-Release automation is added in the next checkpoint. The intended flow is:
+Release automation is live:
 
 1. Conventional commits land on `main`.
 2. `release-plz` opens a version/changelog PR.
-3. Merging creates the tag and GitHub Release.
-4. `dist` attaches macOS and Linux binaries, checksums, and attestations.
-5. The crate is published to crates.io as `mdr-cli`; the binary is `mdr`.
+3. Merging `release-plz release` publishes `mdr-cli` to crates.io and creates the
+   `v{version}` tag.
+4. The release workflow dispatches `dist`.
+5. `dist` builds four targets, attaches tarballs, checksums, the shell installer,
+   and build-provenance attestations to the GitHub Release.
 
-Test the pipeline with a pre-release tag before relying on it.
+Configuration lives in `release-plz.toml` and `dist-workspace.toml`. The generated
+release workflow is `.github/workflows/release.yml`; do not hand-edit it unless you
+also update `dist-workspace.toml` and regenerate.
+
+Manual recovery / retry:
+
+```bash
+gh workflow run release-plz-release.yml --ref main
+```
+
+`release-plz` only creates a tag and publishes the crate; `dist` owns the GitHub
+Release. The release workflow is dispatched explicitly because tags pushed with
+`GITHUB_TOKEN` do not trigger other workflows.
+
+First-time prerequisites:
+
+- `CARGO_REGISTRY_TOKEN` must be set as a repository secret.
+- The crates.io account email must be verified, or `cargo publish` fails with a
+  400 "verified email address is required" error.
+
+Test release mechanics with a pre-release version before relying on them. The
+`v0.1.0-alpha.1` release exercised the full path: crates.io, four platform
+artifacts, checksums, installer, and attestations.
