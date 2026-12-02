@@ -1,0 +1,43 @@
+[package]
+name = "mdr-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A fast, native Markdown reader for Kitty-compatible terminals"
+license = "MIT"
+repository = "https://github.com/sjtwc/mdr"
+documentation = "https://docs.rs/mdr-cli"
+readme = "README.md"
+keywords = ["markdown", "terminal", "kitty", "cli", "viewer"]
+categories = ["command-line-utilities", "text-processing"]
+exclude = [".github/", "docs/", "scripts/"]
+
+[lib]
+name = "mdr_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mdr"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unused_lifetimes = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+# Do not use panic = "abort": terminal cleanup relies on Drop guards.

@@ -1,0 +1,117 @@
+# Architecture
+
+`mdr` turns Markdown into a terminal document without a browser. It has one
+intermediate representation and two painters: one for a scrollable TUI and one for
+stdout.
+
+```
+cli → source → comrak → Document IR → layout → RenderDoc { lines, graphics }
+                                                   ├─ ScreenPainter (alt screen)
+                                                   └─ StreamPainter (stdout)
+                                                            └─ kitty transport
+```
+
+## Why native text
+
+A browser snapshot rendered to pixels gives perfect CSS fidelity but loses text
+selection, in-page links, cheap reflow, and fast startup. `mdr` renders real text
+and uses the Kitty graphics protocol only for images. That keeps the reader fast and
+the prose selectable.
+
+## Modes
+
+| Condition | Mode |
+| --- | --- |
+| stdout is not a TTY | plain text |
+| `--print` | styled stream (plain when piped) |
+| stdout is a TTY | TUI |
+| stdin is piped + TUI | read stdin, then take keys from `/dev/tty` |
+
+If stdin is the document, `mdr` reads it to EOF, opens `/dev/tty`, and duplicates it
+onto stdin so crossterm reads keys from the terminal. If `/dev/tty` is unavailable,
+it falls back to stream mode.
+
+## Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `cli` | argument parsing and mode selection |
+| `config` | TOML config, defaults, env overrides |
+| `source` | file, stdin, `/dev/tty` setup |
+| `doc` | document IR, comrak parsing, normalization |
+| `layout` | display width, wrapping, tables, graphic boxes, anchors |
+| `render` | lines/spans, SGR, OSC 8, OSC 66, highlighting, stream/screen painters |
+| `kitty` | pure protocol encoder, probing, image registry and placement policy |
+| `image` | resolve, decode, prescale, cache, HTTPS fetch, Mermaid |
+| `ui` | event loop, input, scroll, search, TOC, links, overlays, cleanup |
+| `headless` | plain text and captions |
+
+## Invariants
+
+### 1. No cell-buffer renderer in the document pane
+
+OSC 66 (text sizing), OSC 8 (links), and Kitty APC sequences are not cell content.
+A TUI framework that parses frames into a cell grid can drop them. Paint the document
+pane directly with crossterm.
+
+### 2. Pure transport, separate policy
+
+`kitty::encode` returns strings and is golden-tested. It knows how to chunk a PNG,
+place an image, delete a placement, and build a support query. It does not decide
+when to do those things. `kitty::registry` owns image IDs, caches, and visible
+placements.
+
+### 3. One IR, two painters
+
+The TUI reserves graphic boxes and places images. Stream mode prints captions only.
+Neither painter owns parsing or layout.
+
+### 4. Anchored reflow
+
+Resizing, remote images arriving, and Mermaid completion all change layout. Preserve
+the top visible block, not the raw line number.
+
+### 5. Cleanup is correctness
+
+A terminal guard restores raw mode, alt screen, mouse capture, cursor visibility, and
+deletes placements on normal exit, error, signal, and panic. Do not use
+`panic = "abort"`.
+
+### 6. No network in the layout critical path
+
+Remote images get a provisional box. Fetch them visible-first in the background and
+reflow when dimensions are known. Mermaid behaves the same way.
+
+## Kitty transport
+
+- Commands are APCs: `ESC _ G <control> ; <base64> ESC \`.
+- PNG payloads are chunked at 4096 bytes; `m=1` until the last chunk.
+- Placement keys: `a=p,i=,p=,c=,r=,x=,y=,w=,h=,X=,Y=,z=,C=1,q=2`.
+- Re-send the same `(image_id, placement_id)` to move a placement without flicker.
+- Crop the source rectangle (`x/y/w/h`) for partial scroll instead of placing at
+  negative coordinates.
+- `z=-1` draws under text; `C=1` stops the cursor from moving.
+- Delete offscreen placements; delete owned image data on exit.
+- Probe KGP with a query plus DA1. Probe OSC 66 separately with CPR.
+
+## Images
+
+- Local images resolve relative to the Markdown file.
+- Remote images are HTTPS-only by default, visible-first, size/timeout limited, and
+  cached.
+- Decode raster formats with `image`; SVG with `resvg`; GIFs use the first frame in
+  v1.
+- Prescale to the display box before transmitting.
+- Bounded memory and disk caches.
+- Every image has an alt-text/caption fallback.
+
+## tmux
+
+v1 detects `$TMUX` and renders styled text without graphics or OSC 66. A status
+warning explains the fallback. Passthrough is a later milestone.
+
+## Testing
+
+Protocol encoders, layout, wrapping, tables, links, and search are unit-tested.
+Rendered output uses `insta` snapshots. TUI startup, piped-stdin, resize, cleanup, and
+watch behavior use PTY tests. Real Kitty/Ghostty rendering remains a manual matrix.
