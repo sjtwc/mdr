@@ -11,6 +11,29 @@ cli → source → comrak → Document IR → layout → RenderDoc { lines, grap
                                                             └─ kitty transport
 ```
 
+## Rendering pipeline
+
+The M1 renderer is split into three stages:
+
+1. **`doc`** parses Markdown with comrak (tables, strikethrough, autolinks, task
+   lists, footnotes, description lists, alerts, front matter) and normalizes the
+   AST into `Document` / `Block` / `Inline`. The IR is independent of terminal
+   state.
+2. **`layout`** turns the IR into `RenderDoc { lines }`. Each `Line` owns styled
+   `Span`s, a `LineKind`, and a text-size `scale`. The layout engine handles
+   grapheme-aware wrapping, 100-column capping, lists, quotes, callouts, boxed
+   tables with per-column alignment, and code boxes highlighted by syntect. H1
+   uses scale 3; H2 and H3 use scale 2; H4–H6 stay at scale 1 with underline,
+   dim, or both.
+3. **`render`** paints lines. Plain mode emits text with no escapes. Styled mode
+   emits 24-bit SGR, OSC 8 links, and OSC 66 blocks for scaled headings. The TUI
+   and stream painter share `paint_line`; only the surrounding row placement
+   differs.
+
+`theme` supplies semantic palettes for both dark and light backgrounds. Theme
+selection is explicit or automatic (`COLORFGBG`), and syntect picks a matching
+syntax theme.
+
 ## Why native text
 
 A browser snapshot rendered to pixels gives perfect CSS fidelity but loses text
@@ -40,11 +63,12 @@ it falls back to stream mode.
 | `source` | file, stdin, `/dev/tty` setup |
 | `doc` | document IR, comrak parsing, normalization |
 | `layout` | display width, wrapping, tables, graphic boxes, anchors |
-| `render` | lines/spans, SGR, OSC 8, OSC 66, highlighting, stream/screen painters |
-| `kitty` | pure protocol encoder, probing, image registry and placement policy |
-| `image` | resolve, decode, prescale, cache, HTTPS fetch, Mermaid |
+| `render` | lines, SGR, OSC 8, OSC 66, stream/screen painters |
+| `theme` | dark/light palettes and automatic detection |
+| `kitty` (planned) | pure protocol encoder, probing, image registry and placement policy |
+| `image` (planned) | resolve, decode, prescale, cache, HTTPS fetch, Mermaid |
 | `ui` | event loop, input, scroll, search, TOC, links, overlays, cleanup |
-| `headless` | plain text and captions |
+| `headless` (planned) | plain text and captions |
 
 ## Invariants
 
@@ -107,8 +131,9 @@ reflow when dimensions are known. Mermaid behaves the same way.
 
 ## tmux
 
-v1 detects `$TMUX` and renders styled text without graphics or OSC 66. A status
-warning explains the fallback. Passthrough is a later milestone.
+v1 detects `$TMUX` and renders styled text without graphics or automatic OSC 66.
+`--text-sizing on` overrides the automatic check. A status warning explains the
+fallback. Passthrough is a later milestone.
 
 ## Testing
 

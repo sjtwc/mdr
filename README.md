@@ -6,9 +6,9 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M0 skeleton.** The CLI, stream renderer, full-screen reader, config,
-> and release pipeline are in place. Rich typography, images, search, and TOC are
-> upcoming.
+> **Status: M1 renderer.** The CLI, stream renderer, full-screen reader, config,
+> document IR, layout engine, theme system, syntax highlighting, and release
+> pipeline are in place. Images, search, TOC, and watch are upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -20,16 +20,20 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - `cat file.md | mdr` reads the document from stdin and keys from `/dev/tty`.
 - `mdr --print file.md` writes styled text on a TTY and plain text when piped.
 - `mdr file.md > out.txt` writes plain text with no escape leakage.
+- Book-like layout: a 100-column cap, centered on wider terminals, with H1 at 3x
+  and H2/H3 at 2x through OSC 66 on Kitty and Ghostty.
+- GFM callouts, task lists, strikethrough, autolinks, footnotes, description lists,
+  boxed tables, and syntax-highlighted code fences.
+- OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
 - Images render as captions until the graphics milestone.
 
 ## Planned features
 
-- Richer typography with OSC 66 headings and a theme system.
 - Inline PNG/JPEG/WebP/SVG images through Kitty graphics.
-- GFM callouts, better table layout, and syntax highlighting.
 - Search, table of contents, and keyboard/mouse link opening.
 - File watch/reload with anchored scroll position.
-- Kitty and Ghostty first; tmux falls back to styled text.
+- Better table cell formatting, nested callouts, and Mermaid diagrams.
+- Kitty and Ghostty first; tmux falls back to styled text without OSC 66.
 
 ## Install
 
@@ -56,7 +60,12 @@ cat README.md | mdr           # reader, document from stdin
 mdr --print README.md         # styled on a TTY, plain when piped
 mdr README.md > out.txt       # plain text, no escape leakage
 mdr --print --force-ansi README.md | less -R
+mdr --theme light README.md   # explicit light or dark palette
+mdr --text-sizing off README.md  # disable OSC 66 heading scaling
 ```
+
+OSC 66 heading scaling is enabled automatically on Kitty and Ghostty, disabled
+under tmux, and can be forced with `--text-sizing on` or `MDR_TEXT_SIZING=1`.
 
 ## Development
 

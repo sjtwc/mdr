@@ -42,22 +42,27 @@ just doctor          # verify required tools are installed
 
 ## Structure
 
-See [ARCHITECTURE.md](ARCHITECTURE.md). The current M0 modules are:
+See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 
 - `src/cli.rs`, `src/config.rs`, `src/options.rs` — flags, TOML config, enums.
 - `src/source.rs` — file/stdin input and mode selection.
-- `src/render.rs` — plain/styled Markdown rendering; M1 replaces this with the
-  document IR and layout engine.
-- `src/ui.rs` — full-screen reader, scrolling, status bar, resize.
+- `src/doc/` — document IR and comrak AST normalization.
+- `src/layout/` — wrapping, headings, lists, quotes, callouts, tables, code
+  boxes, and syntect highlighting.
+- `src/render/` — ANSI, OSC 8, OSC 66, and plain/styled stream painting.
+- `src/theme.rs` — dark/light palettes and automatic detection.
+- `src/ui.rs` — full-screen reader, scrolling, status bar, resize, centering.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
 
-Planned modules: `doc`, `layout`, `kitty`, `image`.
+Planned modules: `kitty`, `image`.
 
 ## Testing
 
 - Unit tests live next to the code.
-- Snapshot tests use `insta`; review with `cargo insta review`.
-- PTY tests use `portable-pty` and live under `tests/pty`.
+- Snapshot tests use `insta` in `tests/snapshots.rs`; review with
+  `cargo insta review`. Snapshots cover plain, styled, text-sized, and narrow
+  layouts.
+- PTY tests use `portable-pty` and live in `tests/pty.rs`.
 - Real Kitty rendering is a manual check; CI has no terminal emulator.
 
 Before touching the renderer or Kitty transport, read the invariants in

@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     cli::Cli,
-    options::{MermaidMode, ThemeChoice},
+    options::{MermaidMode, TextSizingMode, ThemeChoice},
 };
 
 const DEFAULT_WIDTH: u16 = 100;
@@ -31,6 +31,7 @@ pub struct Config {
 pub struct RenderConfig {
     pub width: u16,
     pub theme: ThemeChoice,
+    pub text_sizing: TextSizingMode,
 }
 
 impl Default for RenderConfig {
@@ -38,6 +39,7 @@ impl Default for RenderConfig {
         Self {
             width: DEFAULT_WIDTH,
             theme: ThemeChoice::Auto,
+            text_sizing: TextSizingMode::Auto,
         }
     }
 }
@@ -160,6 +162,9 @@ impl Config {
         if let Some(theme) = cli.theme {
             self.render.theme = theme;
         }
+        if let Some(text_sizing) = cli.text_sizing {
+            self.render.text_sizing = text_sizing;
+        }
         if cli.offline {
             self.images.remote = false;
         }
@@ -180,6 +185,35 @@ impl Config {
         }
         self.no_color = cli.no_color || env::var_os("NO_COLOR").is_some();
         self
+    }
+
+    /// Whether OSC 66 heading scaling should be emitted.
+    #[must_use]
+    pub fn text_sizing_enabled(&self) -> bool {
+        if let Ok(value) = env::var("MDR_TEXT_SIZING") {
+            match value.trim().to_ascii_lowercase().as_str() {
+                "1" | "on" | "true" | "yes" => return true,
+                "0" | "off" | "false" | "no" => return false,
+                _ => {}
+            }
+        }
+
+        match self.render.text_sizing {
+            TextSizingMode::On => true,
+            TextSizingMode::Off => false,
+            TextSizingMode::Auto => {
+                // tmux may pass OSC 66 through, but sizing and reflow are too
+                // unreliable there for automatic use.
+                if env::var_os("TMUX").is_some() {
+                    return false;
+                }
+                let term = env::var("TERM").unwrap_or_default().to_ascii_lowercase();
+                let program = env::var("TERM_PROGRAM")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                term.contains("kitty") || program == "kitty" || program == "ghostty"
+            }
+        }
     }
 }
 
