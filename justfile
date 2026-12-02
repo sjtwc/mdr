@@ -26,6 +26,9 @@ test:
 deny:
     cargo deny check
 
+lint-actions:
+    actionlint .github/workflows/*.yml
+
 check: fmt-check lint test deny
 
 run *args:
