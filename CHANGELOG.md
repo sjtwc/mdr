@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.1...v0.1.0-alpha.2) - 2026-12-02
+
+### Added
+
+- add M0 TUI and stream skeleton ([#6](https://github.com/sjtwc/mdr/pull/6))
+
+### Other
+
+- document the live release pipeline ([#3](https://github.com/sjtwc/mdr/pull/3))
+
 ### Added
 
 - M0 presentation contract: TUI by default on a TTY, stream mode for `--print`
