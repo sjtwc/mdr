@@ -51,10 +51,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
   boxes, and syntect highlighting.
 - `src/render/` — ANSI, OSC 8, OSC 66, and plain/styled stream painting.
 - `src/theme.rs` — dark/light palettes and automatic detection.
-- `src/ui.rs` — full-screen reader, scrolling, status bar, resize, centering.
+- `src/kitty/` — pure graphics encoder, environment probing, session registry.
+- `src/image/` — local image resolution, decode, prescale, and PNG encoding.
+- `src/ui.rs` — full-screen reader, scrolling, help, graphics placement, cleanup.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
-
-Planned modules: `kitty`, `image`.
 
 ## Testing
 

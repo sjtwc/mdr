@@ -13,7 +13,7 @@ cli → source → comrak → Document IR → layout → RenderDoc { lines, grap
 
 ## Rendering pipeline
 
-The M1 renderer is split into three stages:
+The renderer is split into three stages:
 
 1. **`doc`** parses Markdown with comrak (tables, strikethrough, autolinks, task
    lists, footnotes, description lists, alerts, front matter) and normalizes the
@@ -33,6 +33,25 @@ The M1 renderer is split into three stages:
 `theme` supplies semantic palettes for both dark and light backgrounds. Theme
 selection is explicit or automatic (`COLORFGBG`), and syntect picks a matching
 syntax theme.
+
+## Graphics pipeline
+
+Local images are prepared before layout:
+
+1. `doc` keeps block-level `Image` nodes with alt text and source paths.
+2. `image::prepare` resolves local paths relative to the document, decodes PNG,
+   JPEG, WebP, and GIF (first frame), prescales large images, and re-encodes them
+   as PNG. Remote and unreadable images are skipped and fall back to captions.
+3. `layout` turns an image into `LineKind::Graphic` rows. Each row carries the
+   image ID, placement ID, cell box, and row offset. The box preserves aspect
+   ratio, is centered in the article, and is capped at 30 rows.
+4. The TUI transmits each image once, places only visible rows, crops the source
+   rectangle when the user scrolls into the middle of an image, and deletes
+   offscreen placements. Exit and panic paths emit a delete-all command.
+
+Kitty and Ghostty are detected from the environment (`KITTY_WINDOW_ID`, `TERM`,
+`TERM_PROGRAM`). `MDR_GRAPHICS=1` forces graphics for tests; tmux disables them by
+default. Stream mode never emits graphics: it prints captions.
 
 ## Why native text
 
@@ -65,9 +84,9 @@ it falls back to stream mode.
 | `layout` | display width, wrapping, tables, graphic boxes, anchors |
 | `render` | lines, SGR, OSC 8, OSC 66, stream/screen painters |
 | `theme` | dark/light palettes and automatic detection |
-| `kitty` (planned) | pure protocol encoder, probing, image registry and placement policy |
-| `image` (planned) | resolve, decode, prescale, cache, HTTPS fetch, Mermaid |
-| `ui` | event loop, input, scroll, search, TOC, links, overlays, cleanup |
+| `kitty` | pure protocol encoder, environment probing, image registry |
+| `image` | local resolution, decode, prescale, PNG encoding |
+| `ui` | event loop, input, scroll, help, graphics placement, cleanup |
 | `headless` (planned) | plain text and captions |
 
 ## Invariants
@@ -108,6 +127,10 @@ reflow when dimensions are known. Mermaid behaves the same way.
 
 ## Kitty transport
 
+`kitty::encode` is pure and unit-tested. `kitty::registry` owns transmitted images
+and visible placements. Active terminal probing is not wired yet; Kitty and
+Ghostty are detected from the environment.
+
 - Commands are APCs: `ESC _ G <control> ; <base64> ESC \`.
 - PNG payloads are chunked at 4096 bytes; `m=1` until the last chunk.
 - Placement keys: `a=p,i=,p=,c=,r=,x=,y=,w=,h=,X=,Y=,z=,C=1,q=2`.
@@ -137,6 +160,8 @@ fallback. Passthrough is a later milestone.
 
 ## Testing
 
-Protocol encoders, layout, wrapping, tables, links, and search are unit-tested.
-Rendered output uses `insta` snapshots. TUI startup, piped-stdin, resize, cleanup, and
-watch behavior use PTY tests. Real Kitty/Ghostty rendering remains a manual matrix.
+Protocol encoders, image decoding, layout, wrapping, tables, and links are
+unit-tested. Rendered output uses `insta` snapshots. TUI startup, piped stdin,
+help, graphics transmission/cleanup, and resize behavior use PTY tests; the
+graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and delete
+sequences. Real Kitty/Ghostty rendering remains a manual matrix.

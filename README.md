@@ -6,9 +6,9 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M1 renderer.** The CLI, stream renderer, full-screen reader, config,
-> document IR, layout engine, theme system, syntax highlighting, and release
-> pipeline are in place. Images, search, TOC, and watch are upcoming.
+> **Status: M2 graphics.** The CLI, document IR, layout engine, theme system,
+> syntax highlighting, full-screen reader, and local Kitty graphics are in place.
+> Remote images, search, TOC, and watch are upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -25,29 +25,31 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - GFM callouts, task lists, strikethrough, autolinks, footnotes, description lists,
   boxed tables, and syntax-highlighted code fences.
 - OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
-- Images render as captions until the graphics milestone.
+- Local PNG, JPEG, WebP, and GIF images render through Kitty graphics on Kitty and
+  Ghostty; other terminals show captions.
+- `?` opens the help overlay; `d`/`u` scroll by half a page.
 
 ## Planned features
 
-- Inline PNG/JPEG/WebP/SVG images through Kitty graphics.
+- Remote HTTPS images, SVG rendering, and Mermaid diagrams.
 - Search, table of contents, and keyboard/mouse link opening.
 - File watch/reload with anchored scroll position.
-- Better table cell formatting, nested callouts, and Mermaid diagrams.
-- Kitty and Ghostty first; tmux falls back to styled text without OSC 66.
+- Better table cell formatting and nested callouts.
+- Kitty and Ghostty first; tmux falls back to styled text without graphics.
 
 ## Install
 
 The first alpha is published:
 
 ```bash
-cargo install mdr-cli --version 0.1.0-alpha.2
+cargo install mdr-cli --version 0.1.0-alpha.3
 ```
 
 Or use the release installer:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.2/mdr-cli-installer.sh | sh
+  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.3/mdr-cli-installer.sh | sh
 ```
 
 The crate is `mdr-cli`; the installed binary is `mdr`.
@@ -62,6 +64,7 @@ mdr README.md > out.txt       # plain text, no escape leakage
 mdr --print --force-ansi README.md | less -R
 mdr --theme light README.md   # explicit light or dark palette
 mdr --text-sizing off README.md  # disable OSC 66 heading scaling
+mdr --no-images README.md     # captions only, no graphics
 ```
 
 OSC 66 heading scaling is enabled automatically on Kitty and Ghostty, disabled
