@@ -87,6 +87,23 @@ If stdin is the document, `mdr` reads it to EOF, opens `/dev/tty`, and duplicate
 onto stdin so crossterm reads keys from the terminal. If `/dev/tty` is unavailable,
 it falls back to stream mode.
 
+## Reader UX
+
+The TUI keeps a focus line independent of the viewport. `j`/`k`, `Ctrl-d`/`Ctrl-u`,
+`Ctrl-f`/`Ctrl-b`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`, `{`/`}`, and `]h`/`[h`
+move focus and scroll it into view. Multi-key commands (`gg`, `zt`, `]h`, `gx`) use
+a short pending-key timeout with a status hint.
+
+`/` and `?` open an incremental search prompt. Matching is smartcase, matches are
+highlighted at character boundaries, and `n`/`N` follow the original direction with
+wrap-around. `Esc` cancels a prompt and restores the prior focus; `Esc` in normal
+mode clears highlights.
+
+`t` opens a TOC built from rendered headings. `Tab`/`Shift-Tab` cycle link spans,
+`Enter`/`o`/`gx` open the focused link, and `Ctrl-o`/`Ctrl-i` traverse a jump list
+populated by search, TOC, heading, and mouse jumps. `F1` or `g?` opens help; the
+full-screen clear is avoided so graphics survive redraws.
+
 ## Modules
 
 | Module | Responsibility |
@@ -100,7 +117,7 @@ it falls back to stream mode.
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
 | `image` | local/remote resolution, decode, prescale, cache, PNG encoding |
-| `ui` | event loop, input, scroll, help, graphics placement, cleanup |
+| `ui` | event loop, focus, Nvim keymap, search, TOC, links, graphics placement, cleanup |
 | `headless` (planned) | plain text and captions |
 
 ## Invariants
@@ -177,10 +194,11 @@ fallback. Passthrough is a later milestone.
 
 ## Testing
 
-Protocol encoders, image decoding, layout, wrapping, tables, and links are
-unit-tested. Remote fetching is tested against a local HTTP server, including
-content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
-ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
-startup, piped stdin, help, graphics transmission/cleanup, and resize behavior use
-PTY tests; the graphics test forces `MDR_GRAPHICS=1` and checks transmit, place,
-and delete sequences. Real Kitty/Ghostty rendering remains a manual matrix.
+Protocol encoders, image decoding, layout, wrapping, tables, search matching,
+highlight splitting, and focus motions are unit-tested. Remote fetching is tested
+against a local HTTP server, including content-type, size, SSRF, and disk-cache
+behavior; a real HTTPS JPEG test is ignored by default and run manually. Rendered
+output uses `insta` snapshots. TUI startup, piped stdin, help, search, TOC,
+navigation, graphics transmission/cleanup, and resize behavior use PTY tests; the
+graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and delete
+sequences. Real Kitty/Ghostty rendering remains a manual matrix.
