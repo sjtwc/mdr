@@ -83,6 +83,27 @@ Development uses the same config as release:
 
 Use `MDR_CONFIG` to point at a temporary config while testing.
 
+## Repository settings
+
+`main` is protected with a strict CI gate:
+
+- Pull requests are required; direct pushes and force pushes are disabled.
+- Branches must be up to date with `main`.
+- Required checks: Format, Clippy, Test (ubuntu-latest), Test (macos-26),
+  Cargo deny, Docs, Dependency review, and Release plan.
+- Linear history and squash merges only; branches are deleted after merge.
+- Conversations must be resolved before merging.
+- Administrators are subject to the same rules.
+
+Secrets:
+
+- `CARGO_REGISTRY_TOKEN` — crates.io publishing.
+- `RELEASE_PLZ_TOKEN` — optional fine-grained PAT for release PRs; see the release
+  process above.
+
+macOS arm64 runners can occasionally fail to acquire capacity. Re-run the job rather
+than weakening the required-check set.
+
 ## Release process
 
 Release automation is live:
@@ -114,6 +135,13 @@ First-time prerequisites:
 - `CARGO_REGISTRY_TOKEN` must be set as a repository secret.
 - The crates.io account email must be verified, or `cargo publish` fails with a
   400 "verified email address is required" error.
+- `RELEASE_PLZ_TOKEN` is recommended: a fine-grained personal access token with
+  repository access to `sjtwc/mdr`, `Contents: Read and write`, and
+  `Pull requests: Read and write`. Without it, release-plz falls back to
+  `GITHUB_TOKEN`; the release PR is authored by `github-actions[bot]`, and its
+  workflow runs require manual approval in the Actions UI.
+- The repository setting "Allow GitHub Actions to create and approve pull requests"
+  must be enabled when using the `GITHUB_TOKEN` fallback.
 
 Test release mechanics with a pre-release version before relying on them. The
 `v0.1.0-alpha.1` release exercised the full path: crates.io, four platform
