@@ -11,14 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- add M0 TUI and stream skeleton ([#6](https://github.com/sjtwc/mdr/pull/6))
-
-### Other
-
-- document the live release pipeline ([#3](https://github.com/sjtwc/mdr/pull/3))
-
-### Added
-
 - M0 presentation contract: TUI by default on a TTY, stream mode for `--print`
   and pipes, and `/dev/tty` key input when stdin is piped.
 - Scrollable TUI skeleton with `j`/`k`, arrows, page keys, `g`/`G`, mouse wheel,
@@ -29,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Mermaid, watch, color, and config path.
 - Terminal guard, panic hook, and SIGTERM/SIGHUP/SIGINT cleanup.
 - Unit, CLI, and PTY tests, including piped-stdin TUI coverage.
+
+### Other
+
+- Add M0 TUI and stream skeleton ([#6](https://github.com/sjtwc/mdr/pull/6)).
+- Document the live release pipeline ([#3](https://github.com/sjtwc/mdr/pull/3)).
 
 ## [0.1.0-alpha.1] - 2026-12-02
 
