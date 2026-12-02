@@ -6,9 +6,9 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M4 remote images.** The CLI, document IR, layout engine, theme system,
-> syntax highlighting, full-screen reader, local and remote Kitty graphics, and
-> disk cache are in place. SVG, Mermaid, search, TOC, and watch are upcoming.
+> **Status: M3 reader UX + M4 remote images.** The CLI, document IR, layout,
+> themes, syntax highlighting, Nvim-style navigation, search, TOC, link handling,
+> and local/remote Kitty graphics are in place. Watch, SVG, and Mermaid are upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -16,7 +16,8 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 
 ## Current behavior
 
-- `mdr file.md` opens a scrollable reader with `j`/`k`, arrows, page keys, and `q`.
+- `mdr file.md` opens an Nvim-style reader with a focus line, motions, search,
+  TOC, and scrollable help.
 - `cat file.md | mdr` reads the document from stdin and keys from `/dev/tty`.
 - `mdr --print file.md` writes styled text on a TTY and plain text when piped.
 - `mdr file.md > out.txt` writes plain text with no escape leakage.
@@ -29,12 +30,12 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
   Ghostty; other terminals show captions.
 - Remote HTTPS images load in the background with a loading placeholder, are
   cached under `~/.cache/mdr/remote`, and fall back to captions on failure.
-- `?` opens the help overlay; `d`/`u` scroll by half a page.
+- Incremental `/` and `?` search with smartcase, match highlighting, `n`/`N`,
+  table of contents (`t`), link cycling, and jump history.
 
 ## Planned features
 
 - SVG rendering and Mermaid diagrams.
-- Search, table of contents, and keyboard/mouse link opening.
 - File watch/reload with anchored scroll position.
 - Better table cell formatting and nested callouts.
 - Kitty and Ghostty first; tmux falls back to styled text without graphics.
@@ -78,6 +79,32 @@ background pool. Loopback and private-network URLs are rejected unless
 
 OSC 66 heading scaling is enabled automatically on Kitty and Ghostty, disabled
 under tmux, and can be forced with `--text-sizing on` or `MDR_TEXT_SIZING=1`.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows | Focus one line down / up |
+| `Ctrl-d` / `Ctrl-u` | Half page down / up |
+| `Ctrl-f` / `Ctrl-b` | Page down / up |
+| `Ctrl-e` / `Ctrl-y` | Scroll one line without moving focus |
+| `gg` / `G` | First / last line |
+| `H` / `M` / `L` | Focus viewport top / middle / bottom |
+| `zt` / `zz` / `zb` | Put focus at top / center / bottom |
+| `{` / `}` | Previous / next paragraph |
+| `]h` / `[h` | Next / previous heading |
+| `/` / `?` | Search forward / backward |
+| `n` / `N` | Next / previous match |
+| `Esc` | Clear search, selection, or close an overlay |
+| `t` | Table of contents |
+| `Tab` / `Shift-Tab` | Cycle links |
+| `Enter` / `o` / `gx` | Open the link on the focus line |
+| `]l` / `[l` | Next / previous link |
+| `Ctrl-o` / `Ctrl-i` | Jump back / forward |
+| `F1` / `g?` | Help |
+| `q` / `Ctrl-C` | Quit |
+
+Mouse wheel scrolls; clicking a line focuses it and opens a link on that line.
 
 ## Development
 

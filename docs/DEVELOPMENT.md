@@ -54,7 +54,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 - `src/kitty/` — pure graphics encoder, environment probing, session registry.
 - `src/image/` — local/remote image resolution, decode, prescale, disk cache, and
   background HTTPS fetching.
-- `src/ui.rs` — full-screen reader, scrolling, help, graphics placement, cleanup.
+- `src/ui.rs` — focus line, Nvim keymap, search, TOC, links, graphics placement,
+  cleanup.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
 
 ## Testing

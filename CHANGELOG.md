@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Focus-line navigation with Nvim-style motions: `j`/`k`, `Ctrl-d`/`Ctrl-u`,
+  `Ctrl-f`/`Ctrl-b`, `Ctrl-e`/`Ctrl-y`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`,
+  `{`/`}`, and `]h`/`[h`.
+- Multi-key command handling with a pending-key timeout and status hint (`gg`,
+  `g?`, `gx`, `zt`, `zz`, `zb`, `]h`, `[h`, `]l`, `[l`).
+- Incremental `/` and `?` search with smartcase, character-level match
+  highlighting, `n`/`N`, wrap-around, and a prompt with match counts.
+- TOC overlay (`t`), heading motions, link cycling (`Tab`/`Shift-Tab`), link
+  opening (`Enter`/`o`/`gx`), and mouse click-to-focus/link.
+- Jump history with `Ctrl-o`/`Ctrl-i`.
+- Focus-line background highlighting and a gutter marker.
+
+### Changed
+
+- Help moved from `?` to `F1` and `g?`; `?` now searches backward.
+- `Esc` clears search/selection or closes overlays instead of quitting.
+- `Ctrl-d`/`Ctrl-u` and `Ctrl-f`/`Ctrl-b` replace the old `d`/`u` and `b` scroll
+  aliases for Nvim fidelity.
+
+### Fixed
+
+- TUI redraws avoid the full-screen clear so Kitty graphics survive redraw and
+  resize.
+
 ## [0.1.0-alpha.4](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.3...v0.1.0-alpha.4) - 2026-12-02
 
 ### Added
