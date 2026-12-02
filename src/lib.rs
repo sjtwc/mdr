@@ -3,10 +3,13 @@
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod doc;
+pub mod layout;
 pub mod options;
 pub mod render;
 pub mod source;
 pub mod term;
+pub mod theme;
 pub mod ui;
 
 /// The crate version, as reported by `mdr --version`.

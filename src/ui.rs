@@ -19,39 +19,72 @@ use crossterm::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::{render, term::TerminalGuard};
+use crate::{
+    doc::Document,
+    layout::{self, LayoutOptions, Line},
+    render::paint,
+    term::TerminalGuard,
+    theme::Theme,
+};
 
 const SCROLL_POLL: Duration = Duration::from_millis(100);
 
 /// Run the full-screen reader.
-pub fn run_tui(markdown: &str, name: &str, width_cap: u16, images_enabled: bool) -> Result<()> {
+pub fn run_tui(
+    document: &Document,
+    name: &str,
+    width_cap: u16,
+    images_enabled: bool,
+    theme: &Theme,
+    text_sizing: bool,
+) -> Result<()> {
     let _guard = TerminalGuard::enter()?;
     let (columns, rows) = terminal::size().context("failed to read the terminal size")?;
-    let mut app = App::new(markdown, name, width_cap, images_enabled);
+    let mut app = App::new(
+        document,
+        name,
+        width_cap,
+        images_enabled,
+        theme,
+        text_sizing,
+    );
     app.reflow(columns);
     app.run(rows)
 }
 
-struct App {
-    markdown: String,
+struct App<'a> {
+    document: &'a Document,
+    theme: &'a Theme,
     name: String,
-    lines: Vec<String>,
+    lines: Vec<Line>,
     scroll: usize,
     width_cap: u16,
+    article_width: usize,
     screen_width: u16,
     images_enabled: bool,
+    text_sizing: bool,
 }
 
-impl App {
-    fn new(markdown: &str, name: &str, width_cap: u16, images_enabled: bool) -> Self {
+impl<'a> App<'a> {
+    fn new(
+        document: &'a Document,
+        name: &str,
+        width_cap: u16,
+        images_enabled: bool,
+        theme: &'a Theme,
+        text_sizing: bool,
+    ) -> Self {
         Self {
-            markdown: markdown.to_string(),
+            document,
+            theme,
             name: name.to_string(),
             lines: Vec::new(),
             scroll: 0,
             width_cap,
+            article_width: usize::from(width_cap),
             screen_width: 80,
             images_enabled,
+            text_sizing,
         }
     }
 
@@ -102,18 +135,18 @@ impl App {
         self.screen_width = columns.max(1);
         let available = usize::from(columns.saturating_sub(2)).max(10);
         let width = available.min(usize::from(self.width_cap)).max(10);
-        let rendered = render::render_document(
-            &self.markdown,
-            render::RenderOptions {
+        self.article_width = width;
+        let rendered = layout::layout(
+            self.document,
+            &LayoutOptions {
                 width,
-                styled: false,
+                text_sizing: self.text_sizing,
                 images_enabled: self.images_enabled,
+                styled: true,
+                theme: self.theme,
             },
         );
-        self.lines = rendered.lines().map(ToOwned::to_owned).collect();
-        while self.lines.last().is_some_and(|line| line.is_empty()) {
-            self.lines.pop();
-        }
+        self.lines = rendered.lines;
     }
 
     fn draw(&self, rows: u16) -> Result<()> {
@@ -123,12 +156,20 @@ impl App {
         let scroll = self.scroll.min(max_scroll);
 
         queue!(stdout, MoveTo(0, 0), Clear(ClearType::All))?;
-        for index in 0..content_height {
-            let Some(line) = self.lines.get(scroll + index) else {
-                break;
+        let left = usize::from(self.screen_width).saturating_sub(self.article_width) / 2;
+        let mut screen_row = 0;
+        let mut line_index = scroll;
+        while screen_row < content_height && line_index < self.lines.len() {
+            let line = &self.lines[line_index];
+            let text = paint::paint_line(line, self.theme, true, self.text_sizing, false);
+            queue!(stdout, MoveTo(left as u16, screen_row as u16), Print(text))?;
+            let advance = if self.text_sizing && line.scale > 1 {
+                usize::from(line.scale)
+            } else {
+                1
             };
-            let text = truncate_to_width(line, usize::from(self.screen_width));
-            queue!(stdout, MoveTo(0, index as u16), Print(text))?;
+            screen_row += advance;
+            line_index += advance;
         }
 
         if rows > 0 {
@@ -215,6 +256,15 @@ fn install_signal_handlers(interrupt: &Arc<AtomicBool>) {
 #[cfg(not(unix))]
 fn install_signal_handlers(_interrupt: &Arc<AtomicBool>) {}
 
+fn pad_to_width(text: &str, width: usize) -> String {
+    let mut out = truncate_to_width(text, width);
+    let used = UnicodeWidthStr::width(out.as_str());
+    if used < width {
+        out.push_str(&" ".repeat(width - used));
+    }
+    out
+}
+
 fn truncate_to_width(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
@@ -228,15 +278,6 @@ fn truncate_to_width(text: &str, width: usize) -> String {
         }
         out.push(character);
         used += character_width;
-    }
-    out
-}
-
-fn pad_to_width(text: &str, width: usize) -> String {
-    let mut out = truncate_to_width(text, width);
-    let used = UnicodeWidthStr::width(out.as_str());
-    if used < width {
-        out.push_str(&" ".repeat(width - used));
     }
     out
 }

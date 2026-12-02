@@ -20,3 +20,13 @@ pub enum MermaidMode {
     On,
     Off,
 }
+
+/// OSC 66 text-sizing policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSizingMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}

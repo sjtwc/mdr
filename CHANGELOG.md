@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Document IR (`doc`) and layout engine (`layout`) separating parsing from
+  terminal presentation.
+- GFM tables with width allocation, cell wrapping, and alignment; task lists;
+  callouts; footnotes; description lists; strikethrough; and autolinks.
+- Book-like typography: 100-column cap centered on the terminal, H1 at 3x and
+  H2/H3 at 2x through OSC 66, with styled fallbacks for H4–H6.
+- Dark and light theme palettes with automatic detection, `--theme`, and
+  `NO_COLOR` support.
+- Syntax-highlighted code boxes via syntect, plus boxed tables and rules.
+- OSC 8 clickable links and 24-bit color in styled output.
+- `--text-sizing` and `MDR_TEXT_SIZING`; automatic OSC 66 on Kitty/Ghostty and
+  automatic opt-out under tmux.
+- Insta snapshot coverage for plain, styled, text-sized, and narrow layouts.
+
+### Changed
+
+- Stream and TUI rendering now share the document IR, layout engine, and painter.
+- Plain output keeps heading markers and link targets; styled output uses escape
+  sequences instead.
+
 ## [0.1.0-alpha.2](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.1...v0.1.0-alpha.2) - 2026-12-02
 
 ### Added

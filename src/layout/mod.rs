@@ -1,0 +1,1097 @@
+//! Line layout: document IR to styled lines.
+
+mod highlight;
+
+use std::mem;
+
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+use crate::{
+    doc::model::{Block, CalloutKind, Document, Inline, ListItem, TableAlign, plain_text},
+    theme::{Rgb, Theme},
+};
+
+use highlight::Highlighter;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextStyle {
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub dim: bool,
+    pub strike: bool,
+}
+
+impl TextStyle {
+    #[must_use]
+    pub fn with_fg(mut self, color: Rgb) -> Self {
+        self.fg = Some(color);
+        self
+    }
+
+    #[must_use]
+    pub fn with_bg(mut self, color: Rgb) -> Self {
+        self.bg = Some(color);
+        self
+    }
+
+    #[must_use]
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+
+    #[must_use]
+    pub fn underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: TextStyle,
+    pub link: Option<String>,
+}
+
+impl Span {
+    #[must_use]
+    pub fn new(text: impl Into<String>, style: TextStyle) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            link: None,
+        }
+    }
+
+    #[must_use]
+    pub fn width(&self) -> usize {
+        UnicodeWidthStr::width(self.text.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Normal,
+    Heading(u8),
+    Code,
+    Table,
+    Rule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub spans: Vec<Span>,
+    pub kind: LineKind,
+    pub scale: u8,
+}
+
+impl Line {
+    #[must_use]
+    pub fn new(spans: Vec<Span>, kind: LineKind, scale: u8) -> Self {
+        Self { spans, kind, scale }
+    }
+
+    #[must_use]
+    pub fn blank() -> Self {
+        Self {
+            spans: Vec::new(),
+            kind: LineKind::Normal,
+            scale: 1,
+        }
+    }
+
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        self.spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.spans.iter().map(Span::width).sum()
+    }
+
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        self.spans.iter().all(|span| span.text.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderDoc {
+    pub lines: Vec<Line>,
+}
+
+pub struct LayoutOptions<'a> {
+    pub width: usize,
+    pub text_sizing: bool,
+    pub images_enabled: bool,
+    pub styled: bool,
+    pub theme: &'a Theme,
+}
+
+#[must_use]
+pub fn layout(document: &Document, options: &LayoutOptions<'_>) -> RenderDoc {
+    let mut layout = Layout::new(options);
+    layout.blocks(&document.blocks, 0);
+    while layout.out.last().is_some_and(Line::is_blank) {
+        layout.out.pop();
+    }
+    RenderDoc { lines: layout.out }
+}
+
+struct Layout<'a> {
+    options: &'a LayoutOptions<'a>,
+    width: usize,
+    out: Vec<Line>,
+    highlighter: Highlighter,
+}
+
+impl<'a> Layout<'a> {
+    fn new(options: &'a LayoutOptions<'a>) -> Self {
+        Self {
+            options,
+            width: options.width.max(10),
+            out: Vec::new(),
+            highlighter: Highlighter::new(options.theme),
+        }
+    }
+
+    fn base_style(&self) -> TextStyle {
+        TextStyle {
+            fg: Some(self.options.theme.body),
+            ..TextStyle::default()
+        }
+    }
+
+    fn muted_style(&self) -> TextStyle {
+        TextStyle {
+            fg: Some(self.options.theme.muted),
+            ..TextStyle::default()
+        }
+    }
+
+    fn border_style(&self) -> TextStyle {
+        TextStyle {
+            fg: Some(self.options.theme.border),
+            ..TextStyle::default()
+        }
+    }
+
+    fn blocks(&mut self, blocks: &[Block], depth: usize) {
+        for block in blocks {
+            self.block(block, depth);
+        }
+    }
+
+    fn block(&mut self, block: &Block, depth: usize) {
+        match block {
+            Block::Heading { level, inlines } => self.heading(*level, inlines),
+            Block::Paragraph { inlines } => self.paragraph(inlines),
+            Block::List {
+                ordered,
+                start,
+                items,
+            } => {
+                self.list(*ordered, *start, items, depth);
+            }
+            Block::Quote { blocks } => self.quote(blocks, depth),
+            Block::Callout {
+                kind,
+                title,
+                blocks,
+            } => {
+                self.callout(*kind, title, blocks, depth);
+            }
+            Block::Code { language, code } => {
+                let lines = code_lines(
+                    &self.highlighter,
+                    self.options.theme,
+                    self.width,
+                    language.as_deref(),
+                    code,
+                );
+                self.out.extend(lines);
+                self.push_blank();
+            }
+            Block::Table {
+                alignments,
+                header,
+                rows,
+            } => {
+                let lines = table_lines(self.options.theme, self.width, alignments, header, rows);
+                self.out.extend(lines);
+                self.push_blank();
+            }
+            Block::Image { alt, src, title: _ } => self.image(alt, src),
+            Block::Rule => self.rule(),
+            Block::FootnoteDefinition { label, blocks } => {
+                self.footnote(label, blocks);
+            }
+        }
+    }
+
+    fn heading(&mut self, level: u8, inlines: &[Inline]) {
+        let scale = if self.options.text_sizing {
+            match level {
+                1 => 3,
+                2 | 3 => 2,
+                _ => 1,
+            }
+        } else {
+            1
+        };
+
+        let mut style = TextStyle {
+            fg: Some(self.options.theme.heading(level)),
+            bold: true,
+            ..TextStyle::default()
+        };
+        if scale == 1 {
+            match level {
+                4 => style.underline = true,
+                5 => style.dim = true,
+                6 => {
+                    style.bold = false;
+                    style.dim = true;
+                }
+                _ => {}
+            }
+        }
+
+        let spans = inline_spans(inlines, style, self.options.theme, !self.options.styled);
+        if spans.iter().all(|span| span.text.trim().is_empty()) {
+            return;
+        }
+
+        let text_width = (self.width / usize::from(scale)).max(1);
+        let lines = wrap_spans(spans, text_width, text_width, true);
+        for spans in lines {
+            self.out
+                .push(Line::new(spans, LineKind::Heading(level), scale));
+            for _ in 1..scale {
+                self.out.push(Line::blank());
+            }
+        }
+        self.push_blank();
+    }
+
+    fn paragraph(&mut self, inlines: &[Inline]) {
+        let spans = inline_spans(
+            inlines,
+            self.base_style(),
+            self.options.theme,
+            !self.options.styled,
+        );
+        if spans.is_empty() {
+            return;
+        }
+        for spans in wrap_spans(spans, self.width, self.width, true) {
+            self.out.push(Line::new(spans, LineKind::Normal, 1));
+        }
+        self.push_blank();
+    }
+
+    fn list(&mut self, ordered: bool, start: usize, items: &[ListItem], depth: usize) {
+        let indent = "  ".repeat(depth);
+        for (index, item) in items.iter().enumerate() {
+            let marker = match (item.checked, ordered) {
+                (Some(true), _) => format!("{indent}- [x] "),
+                (Some(false), _) => format!("{indent}- [ ] "),
+                (None, true) => format!("{indent}{}. ", start + index),
+                (None, false) => format!("{indent}- "),
+            };
+            let first_prefix = Span::new(marker, self.base_style());
+            let rest_prefix = Span::new(" ".repeat(first_prefix.width()), self.base_style());
+
+            let (first, rest) = item
+                .blocks
+                .split_first()
+                .map_or((None, &[][..]), |(first, rest)| (Some(first), rest));
+
+            if let Some(Block::Paragraph { inlines }) = first {
+                let spans = inline_spans(
+                    inlines,
+                    self.base_style(),
+                    self.options.theme,
+                    !self.options.styled,
+                );
+                let lines = wrap_spans_with_prefixes(
+                    spans,
+                    self.width,
+                    Some(&first_prefix),
+                    Some(&rest_prefix),
+                    true,
+                );
+                for spans in lines {
+                    self.out.push(Line::new(spans, LineKind::Normal, 1));
+                }
+                self.blocks_with_prefix(rest, depth + 1, &rest_prefix);
+            } else {
+                self.out
+                    .push(Line::new(vec![first_prefix], LineKind::Normal, 1));
+                self.blocks_with_prefix(item.blocks.as_slice(), depth + 1, &rest_prefix);
+            }
+        }
+        self.push_blank();
+    }
+
+    fn quote(&mut self, blocks: &[Block], depth: usize) {
+        let prefix = Span::new(
+            "│ ",
+            TextStyle {
+                fg: Some(self.options.theme.quote),
+                ..TextStyle::default()
+            },
+        );
+        self.blocks_with_prefix(blocks, depth, &prefix);
+        self.push_blank();
+    }
+
+    fn callout(&mut self, kind: CalloutKind, title: &str, blocks: &[Block], depth: usize) {
+        let color = callout_color(self.options.theme, kind);
+        let style = TextStyle {
+            fg: Some(color),
+            bold: true,
+            ..TextStyle::default()
+        };
+        let label = if title.is_empty() {
+            kind.label()
+        } else {
+            title
+        };
+        self.out.push(Line::new(
+            vec![Span::new(format!("▌ {} {}", kind.icon(), label), style)],
+            LineKind::Normal,
+            1,
+        ));
+        let prefix = Span::new(
+            "│ ",
+            TextStyle {
+                fg: Some(color),
+                ..TextStyle::default()
+            },
+        );
+        self.blocks_with_prefix(blocks, depth, &prefix);
+        self.push_blank();
+    }
+
+    fn image(&mut self, alt: &str, src: &str) {
+        let label = if alt.is_empty() { src } else { alt };
+        let prefix = if self.options.images_enabled {
+            "[Image: "
+        } else {
+            "[Image omitted: "
+        };
+        self.out.push(Line::new(
+            vec![Span::new(format!("{prefix}{label}]"), self.muted_style())],
+            LineKind::Normal,
+            1,
+        ));
+        self.push_blank();
+    }
+
+    fn rule(&mut self) {
+        self.out.push(Line::new(
+            vec![Span::new("─".repeat(self.width), self.border_style())],
+            LineKind::Rule,
+            1,
+        ));
+        self.push_blank();
+    }
+
+    fn footnote(&mut self, label: &str, blocks: &[Block]) {
+        let style = self.muted_style();
+        self.out.push(Line::new(
+            vec![Span::new(format!("[^{label}]"), style)],
+            LineKind::Normal,
+            1,
+        ));
+        let prefix = Span::new("  ", self.base_style());
+        self.blocks_with_prefix(blocks, 1, &prefix);
+        self.push_blank();
+    }
+
+    fn blocks_with_prefix(&mut self, blocks: &[Block], depth: usize, prefix: &Span) {
+        if blocks.is_empty() {
+            return;
+        }
+        let original_width = self.width;
+        self.width = original_width.saturating_sub(prefix.width()).max(10);
+        let start = self.out.len();
+        self.blocks(blocks, depth);
+        self.width = original_width;
+        for line in &mut self.out[start..] {
+            if !line.is_blank() {
+                line.spans.insert(0, prefix.clone());
+            }
+        }
+    }
+
+    fn push_blank(&mut self) {
+        if self.out.last().is_some_and(|line| !line.is_blank()) {
+            self.out.push(Line::blank());
+        }
+    }
+}
+
+fn inline_spans(
+    inlines: &[Inline],
+    base: TextStyle,
+    theme: &Theme,
+    show_link_targets: bool,
+) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(text) => push_text(&mut spans, text, base),
+            Inline::Code(code) => push_text(
+                &mut spans,
+                code,
+                base.with_fg(theme.inline_code).with_bg(theme.code_bg),
+            ),
+            Inline::Strong(children) => {
+                spans.extend(inline_spans(
+                    children,
+                    TextStyle { bold: true, ..base },
+                    theme,
+                    show_link_targets,
+                ));
+            }
+            Inline::Emph(children) => {
+                spans.extend(inline_spans(
+                    children,
+                    TextStyle {
+                        italic: true,
+                        ..base
+                    },
+                    theme,
+                    show_link_targets,
+                ));
+            }
+            Inline::Strike(children) => {
+                spans.extend(inline_spans(
+                    children,
+                    TextStyle {
+                        strike: true,
+                        ..base
+                    },
+                    theme,
+                    show_link_targets,
+                ));
+            }
+            Inline::Link { url, children } => {
+                let mut link_spans = inline_spans(
+                    children,
+                    base.with_fg(theme.link).underline(),
+                    theme,
+                    show_link_targets,
+                );
+                let url = sanitize_url(url);
+                for span in &mut link_spans {
+                    span.link = Some(url.clone());
+                }
+                spans.extend(link_spans);
+                if show_link_targets {
+                    push_text(
+                        &mut spans,
+                        &format!(" ({url})"),
+                        TextStyle {
+                            fg: Some(theme.muted),
+                            ..TextStyle::default()
+                        },
+                    );
+                }
+            }
+            Inline::Image { alt, src, .. } => {
+                let label = if alt.is_empty() { src } else { alt };
+                push_text(
+                    &mut spans,
+                    &format!("[Image: {label}]"),
+                    TextStyle {
+                        fg: Some(theme.muted),
+                        dim: true,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+            Inline::LineBreak => push_text(&mut spans, "\n", base),
+            Inline::SoftBreak => push_text(&mut spans, " ", base),
+            Inline::FootnoteRef(label) => push_text(
+                &mut spans,
+                &format!("[^{label}]"),
+                TextStyle {
+                    fg: Some(theme.muted),
+                    dim: true,
+                    ..TextStyle::default()
+                },
+            ),
+            Inline::Math(math) => push_text(
+                &mut spans,
+                &format!("${math}$"),
+                base.with_fg(theme.inline_code),
+            ),
+        }
+    }
+    spans
+}
+
+fn push_text(spans: &mut Vec<Span>, text: &str, style: TextStyle) {
+    let text = sanitize(text);
+    if !text.is_empty() {
+        spans.push(Span::new(text, style));
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Cell {
+    text: String,
+    style: TextStyle,
+    link: Option<String>,
+    width: usize,
+    space: bool,
+    newline: bool,
+}
+
+fn cells_from_spans(spans: &[Span]) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for span in spans {
+        for grapheme in UnicodeSegmentation::graphemes(span.text.as_str(), true) {
+            if grapheme == "\n" {
+                cells.push(Cell {
+                    text: "\n".to_string(),
+                    style: span.style,
+                    link: span.link.clone(),
+                    width: 0,
+                    space: false,
+                    newline: true,
+                });
+                continue;
+            }
+            let width = UnicodeWidthStr::width(grapheme);
+            cells.push(Cell {
+                text: grapheme.to_string(),
+                style: span.style,
+                link: span.link.clone(),
+                width,
+                space: grapheme.chars().all(char::is_whitespace),
+                newline: false,
+            });
+        }
+    }
+    cells
+}
+
+fn wrap_cells(
+    cells: Vec<Cell>,
+    first_width: usize,
+    rest_width: usize,
+    trim_leading: bool,
+) -> Vec<Vec<Cell>> {
+    let mut lines = Vec::new();
+    let mut current: Vec<Cell> = Vec::new();
+    let mut current_width = 0;
+    let mut limit = first_width.max(1);
+    let mut index = 0;
+
+    while index < cells.len() {
+        let cell = cells[index].clone();
+        if cell.newline {
+            lines.push(mem::take(&mut current));
+            current_width = 0;
+            limit = rest_width.max(1);
+            index += 1;
+            continue;
+        }
+        if trim_leading && cell.space && current.is_empty() {
+            index += 1;
+            continue;
+        }
+        if current_width + cell.width > limit && !current.is_empty() {
+            if let Some(space) = current.iter().rposition(|cell| cell.space) {
+                if space > 0 {
+                    let mut remainder = current.split_off(space + 1);
+                    while current.last().is_some_and(|cell| cell.space) {
+                        current.pop();
+                    }
+                    lines.push(mem::take(&mut current));
+                    current = mem::take(&mut remainder);
+                    if trim_leading {
+                        while current.first().is_some_and(|cell| cell.space) {
+                            current.remove(0);
+                        }
+                    }
+                    current_width = current.iter().map(|cell| cell.width).sum();
+                    limit = rest_width.max(1);
+                    continue;
+                }
+            }
+            lines.push(mem::take(&mut current));
+            current_width = 0;
+            limit = rest_width.max(1);
+            if cell.space {
+                index += 1;
+                continue;
+            }
+        }
+        current_width += cell.width;
+        current.push(cell);
+        index += 1;
+    }
+
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+fn spans_from_cells(cells: Vec<Cell>) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    for cell in cells {
+        if cell.newline {
+            continue;
+        }
+        if let Some(last) = spans.last_mut() {
+            if last.style == cell.style && last.link == cell.link {
+                last.text.push_str(&cell.text);
+                continue;
+            }
+        }
+        spans.push(Span {
+            text: cell.text,
+            style: cell.style,
+            link: cell.link,
+        });
+    }
+    spans
+}
+
+fn wrap_spans(
+    spans: Vec<Span>,
+    first_width: usize,
+    rest_width: usize,
+    trim_leading: bool,
+) -> Vec<Vec<Span>> {
+    let cells = cells_from_spans(&spans);
+    wrap_cells(cells, first_width, rest_width, trim_leading)
+        .into_iter()
+        .map(spans_from_cells)
+        .collect()
+}
+
+fn wrap_spans_with_prefixes(
+    spans: Vec<Span>,
+    width: usize,
+    first_prefix: Option<&Span>,
+    rest_prefix: Option<&Span>,
+    trim_leading: bool,
+) -> Vec<Vec<Span>> {
+    let first_width = width
+        .saturating_sub(first_prefix.map_or(0, Span::width))
+        .max(1);
+    let rest_width = width
+        .saturating_sub(rest_prefix.map_or(0, Span::width))
+        .max(1);
+    let mut lines = wrap_spans(spans, first_width, rest_width, trim_leading);
+    for (index, line) in lines.iter_mut().enumerate() {
+        let prefix = if index == 0 {
+            first_prefix
+        } else {
+            rest_prefix
+        };
+        if let Some(prefix) = prefix {
+            line.insert(0, prefix.clone());
+        }
+    }
+    lines
+}
+
+fn code_lines(
+    highlighter: &Highlighter,
+    theme: &Theme,
+    width: usize,
+    language: Option<&str>,
+    code: &str,
+) -> Vec<Line> {
+    let width = width.max(4);
+    let inner_width = width.saturating_sub(4).max(1);
+    let rest_width = inner_width.saturating_sub(2);
+    let syntax = highlighter.syntax(language);
+    let mut highlighter_state = highlighter.highlighter(syntax);
+    let mut lines = Vec::new();
+
+    lines.push(code_top_border(theme, width, language));
+    let source_lines: Vec<&str> = if code.is_empty() {
+        vec![""]
+    } else {
+        code.lines().collect()
+    };
+
+    for source in source_lines {
+        let source = sanitize(source);
+        let ranges = highlighter_state
+            .highlight_line(&source, highlighter.syntax_set())
+            .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), source.as_str())]);
+        let mut spans = highlighter.spans(&ranges);
+        if spans.is_empty() {
+            spans.push(Span::new(
+                String::new(),
+                TextStyle {
+                    bg: Some(theme.code_bg),
+                    ..TextStyle::default()
+                },
+            ));
+        }
+        for span in &mut spans {
+            span.style.bg = Some(theme.code_bg);
+            if span.style.fg.is_none() {
+                span.style.fg = Some(theme.code_fg);
+            }
+        }
+
+        let wrapped = wrap_spans(spans, inner_width, rest_width, false);
+        for (index, mut content) in wrapped.into_iter().enumerate() {
+            if index > 0 {
+                content.insert(
+                    0,
+                    Span::new(
+                        "↪ ",
+                        TextStyle {
+                            fg: Some(theme.muted),
+                            ..TextStyle::default()
+                        },
+                    ),
+                );
+            }
+            lines.push(code_content_line(theme, inner_width, content));
+        }
+    }
+
+    lines.push(code_bottom_border(theme, width));
+    lines
+}
+
+fn code_top_border(theme: &Theme, width: usize, language: Option<&str>) -> Line {
+    let border = TextStyle {
+        fg: Some(theme.border),
+        ..TextStyle::default()
+    };
+    let mut spans = vec![Span::new("┌", border)];
+    if let Some(language) = language.filter(|language| !language.trim().is_empty()) {
+        let label = format!(" {} ", language.trim());
+        let label_width = UnicodeWidthStr::width(label.as_str());
+        let dashes = width.saturating_sub(2 + label_width);
+        spans.push(Span::new(
+            label,
+            TextStyle {
+                fg: Some(theme.muted),
+                ..TextStyle::default()
+            },
+        ));
+        spans.push(Span::new("─".repeat(dashes), border));
+    } else {
+        spans.push(Span::new("─".repeat(width.saturating_sub(2)), border));
+    }
+    spans.push(Span::new("┐", border));
+    Line::new(spans, LineKind::Code, 1)
+}
+
+fn code_bottom_border(theme: &Theme, width: usize) -> Line {
+    let border = TextStyle {
+        fg: Some(theme.border),
+        ..TextStyle::default()
+    };
+    Line::new(
+        vec![
+            Span::new("└", border),
+            Span::new("─".repeat(width.saturating_sub(2)), border),
+            Span::new("┘", border),
+        ],
+        LineKind::Code,
+        1,
+    )
+}
+
+fn code_content_line(theme: &Theme, inner_width: usize, content: Vec<Span>) -> Line {
+    let border = TextStyle {
+        fg: Some(theme.border),
+        ..TextStyle::default()
+    };
+    let content_width: usize = content.iter().map(Span::width).sum();
+    let padding = inner_width.saturating_sub(content_width);
+    let mut spans = vec![Span::new("│ ", border)];
+    spans.extend(content);
+    spans.push(Span::new(
+        " ".repeat(padding),
+        TextStyle {
+            bg: Some(theme.code_bg),
+            ..TextStyle::default()
+        },
+    ));
+    spans.push(Span::new(" │", border));
+    Line::new(spans, LineKind::Code, 1)
+}
+
+fn table_lines(
+    theme: &Theme,
+    width: usize,
+    alignments: &[TableAlign],
+    header: &[Vec<Inline>],
+    rows: &[Vec<Vec<Inline>>],
+) -> Vec<Line> {
+    let columns = header
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+        .max(alignments.len());
+    if columns == 0 {
+        return Vec::new();
+    }
+
+    let mut natural = vec![3_usize; columns];
+    for (column, width) in natural.iter_mut().enumerate() {
+        let header_width = header
+            .get(column)
+            .map(|cell| UnicodeWidthStr::width(plain_text(cell).as_str()))
+            .unwrap_or(0);
+        let row_width = rows
+            .iter()
+            .filter_map(|row| row.get(column))
+            .map(|cell| UnicodeWidthStr::width(plain_text(cell).as_str()))
+            .max()
+            .unwrap_or(0);
+        *width = header_width.max(row_width).max(3);
+    }
+
+    let overhead = columns.saturating_mul(3) + 1;
+    let available = width.saturating_sub(overhead).max(columns * 3);
+    let natural_total: usize = natural.iter().sum();
+    let widths = if natural_total <= available {
+        natural
+    } else {
+        let mut widths = vec![3_usize; columns];
+        let extra: Vec<usize> = natural
+            .iter()
+            .map(|width| width.saturating_sub(3))
+            .collect();
+        let extra_total: usize = extra.iter().sum();
+        let remaining = available.saturating_sub(columns * 3);
+        if extra_total > 0 {
+            for (index, amount) in extra.iter().enumerate() {
+                if let Some(share) = amount.saturating_mul(remaining).checked_div(extra_total) {
+                    widths[index] += share;
+                }
+            }
+        }
+        let used: usize = widths.iter().sum();
+        let mut leftover = available.saturating_sub(used);
+        for width in &mut widths {
+            if leftover == 0 {
+                break;
+            }
+            *width += 1;
+            leftover -= 1;
+        }
+        widths
+    };
+
+    let border = TextStyle {
+        fg: Some(theme.border),
+        ..TextStyle::default()
+    };
+    let body = TextStyle {
+        fg: Some(theme.body),
+        ..TextStyle::default()
+    };
+    let header_style = TextStyle {
+        fg: Some(theme.table_header),
+        bold: true,
+        ..TextStyle::default()
+    };
+    let mut lines = Vec::new();
+    lines.push(table_border(&widths, '┌', '┬', '┐', border));
+    if !header.is_empty() {
+        lines.extend(table_row(header, &widths, alignments, header_style, border));
+        lines.push(table_border(&widths, '├', '┼', '┤', border));
+    }
+    for row in rows {
+        lines.extend(table_row(row, &widths, alignments, body, border));
+    }
+    lines.push(table_border(&widths, '└', '┴', '┘', border));
+    lines
+}
+
+fn table_border(widths: &[usize], left: char, middle: char, right: char, style: TextStyle) -> Line {
+    let mut spans = vec![Span::new(left.to_string(), style)];
+    for (index, width) in widths.iter().enumerate() {
+        spans.push(Span::new("─".repeat(width + 2), style));
+        spans.push(Span::new(
+            if index + 1 == widths.len() {
+                right
+            } else {
+                middle
+            }
+            .to_string(),
+            style,
+        ));
+    }
+    Line::new(spans, LineKind::Table, 1)
+}
+
+fn table_row(
+    row: &[Vec<Inline>],
+    widths: &[usize],
+    alignments: &[TableAlign],
+    cell_style: TextStyle,
+    border: TextStyle,
+) -> Vec<Line> {
+    let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(widths.len());
+    for (column, width) in widths.iter().enumerate() {
+        let text = row
+            .get(column)
+            .map_or_else(String::new, |cell| plain_text(cell));
+        let text = sanitize(&text);
+        let spans = vec![Span::new(text, TextStyle::default())];
+        let mut lines: Vec<String> = wrap_spans(spans, *width, *width, true)
+            .into_iter()
+            .map(|spans| spans.iter().map(|span| span.text.as_str()).collect())
+            .collect();
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        wrapped.push(lines);
+    }
+    let row_height = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let mut lines = Vec::new();
+    for row_index in 0..row_height {
+        let mut spans = vec![Span::new("│", border)];
+        for (column, width) in widths.iter().enumerate() {
+            let text = wrapped
+                .get(column)
+                .and_then(|lines| lines.get(row_index))
+                .map_or("", String::as_str);
+            let alignment = alignments.get(column).copied().unwrap_or(TableAlign::None);
+            let aligned = align_cell(text, *width, alignment);
+            spans.push(Span::new(format!(" {aligned} "), cell_style));
+            spans.push(Span::new("│", border));
+        }
+        lines.push(Line::new(spans, LineKind::Table, 1));
+    }
+    lines
+}
+
+fn align_cell(text: &str, width: usize, alignment: TableAlign) -> String {
+    let text_width = UnicodeWidthStr::width(text);
+    let padding = width.saturating_sub(text_width);
+    match alignment {
+        TableAlign::Right => format!("{}{text}", " ".repeat(padding)),
+        TableAlign::Center => {
+            let left = padding / 2;
+            let right = padding - left;
+            format!("{}{text}{}", " ".repeat(left), " ".repeat(right))
+        }
+        TableAlign::None | TableAlign::Left => format!("{text}{}", " ".repeat(padding)),
+    }
+}
+
+fn callout_color(theme: &Theme, kind: CalloutKind) -> Rgb {
+    match kind {
+        CalloutKind::Note => theme.callouts.note,
+        CalloutKind::Tip => theme.callouts.tip,
+        CalloutKind::Important => theme.callouts.important,
+        CalloutKind::Warning => theme.callouts.warning,
+        CalloutKind::Caution => theme.callouts.caution,
+    }
+}
+
+fn sanitize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\n' => out.push('\n'),
+            '\t' => out.push_str("    "),
+            character if character.is_control() => {}
+            character => out.push(character),
+        }
+    }
+    out
+}
+
+fn sanitize_url(url: &str) -> String {
+    url.chars()
+        .filter(|character| !character.is_control())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
+    use crate::{doc::parse, theme::Theme};
+
+    fn options<'a>(theme: &'a Theme, width: usize, text_sizing: bool) -> LayoutOptions<'a> {
+        LayoutOptions {
+            width,
+            text_sizing,
+            images_enabled: true,
+            styled: true,
+            theme,
+        }
+    }
+
+    #[test]
+    fn wraps_long_paragraphs() {
+        let spans = vec![Span::new(
+            "word word word word word word",
+            TextStyle::default(),
+        )];
+        let lines = wrap_spans(spans, 12, 12, true);
+        assert!(lines.len() > 1);
+        assert!(
+            lines
+                .iter()
+                .all(|line| { line.iter().map(Span::width).sum::<usize>() <= 12 })
+        );
+    }
+
+    #[test]
+    fn headings_scale_when_text_sizing_is_enabled() {
+        let document = parse("# Title\n\nBody\n");
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 40, true));
+        let heading = render
+            .lines
+            .iter()
+            .find(|line| matches!(line.kind, LineKind::Heading(1)))
+            .expect("heading");
+        assert_eq!(heading.scale, 3);
+        assert!(render.lines.iter().any(|line| line.is_blank()));
+    }
+
+    #[test]
+    fn headings_do_not_scale_without_text_sizing() {
+        let document = parse("# Title\n");
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 40, false));
+        let heading = render
+            .lines
+            .iter()
+            .find(|line| matches!(line.kind, LineKind::Heading(1)))
+            .expect("heading");
+        assert_eq!(heading.scale, 1);
+    }
+
+    #[test]
+    fn tables_and_code_wrap_within_width() {
+        let document = parse(
+            "| A very long heading | B |\n|---|---|\n| value | another long value |\n\n```rust\nlet x = \"a very long string that should wrap inside the box\";\n```\n",
+        );
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 40, false));
+        for line in render.lines {
+            assert!(line.width() <= 40, "line too wide: {:?}", line.plain_text());
+        }
+    }
+}

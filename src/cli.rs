@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use crate::options::{MermaidMode, ThemeChoice};
+use crate::options::{MermaidMode, TextSizingMode, ThemeChoice};
 
 /// A fast, native Markdown reader for Kitty-compatible terminals.
 #[derive(Debug, Parser)]
@@ -39,6 +39,10 @@ pub struct Cli {
     /// Color theme.
     #[arg(long, value_enum)]
     pub theme: Option<ThemeChoice>,
+
+    /// OSC 66 heading scaling policy.
+    #[arg(long, value_enum)]
+    pub text_sizing: Option<TextSizingMode>,
 
     /// Article width cap in terminal cells.
     #[arg(long, value_name = "N")]
