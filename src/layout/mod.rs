@@ -150,6 +150,8 @@ pub struct LayoutOptions<'a> {
     pub images_enabled: bool,
     pub graphics: bool,
     pub images: Option<&'a ImageMap>,
+    pub cell_width: u32,
+    pub cell_height: u32,
     pub styled: bool,
     pub theme: &'a Theme,
 }
@@ -426,7 +428,13 @@ impl<'a> Layout<'a> {
     }
 
     fn graphic(&mut self, asset: &ImageAsset, alt: &str) {
-        let (columns, rows) = image::display_box(asset, self.width, 30);
+        let (columns, rows) = image::display_box(
+            asset,
+            self.width,
+            30,
+            self.options.cell_width,
+            self.options.cell_height,
+        );
         let placement_id = self.next_placement;
         self.next_placement = self.next_placement.wrapping_add(1).max(1);
         let left = self.width.saturating_sub(columns) / 2;
@@ -1114,6 +1122,8 @@ mod tests {
             images_enabled: true,
             graphics: false,
             images: None,
+            cell_width: 8,
+            cell_height: 17,
             styled: true,
             theme,
         }
@@ -1197,6 +1207,8 @@ mod tests {
                 images_enabled: true,
                 graphics: true,
                 images: Some(&images),
+                cell_width: 8,
+                cell_height: 17,
                 styled: true,
                 theme: &theme,
             },
