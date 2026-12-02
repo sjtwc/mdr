@@ -26,4 +26,6 @@ jobs:
         with:
           command: release-pr
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A fine-grained PAT lets release PRs trigger CI without manual approval.
+          # Without it, fall back to GITHUB_TOKEN and approve the bot PR workflows.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
