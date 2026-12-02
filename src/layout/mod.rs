@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     doc::model::{Block, CalloutKind, Document, Inline, ListItem, TableAlign, plain_text},
+    image::{self, ImageAsset, ImageMap},
     theme::{Rgb, Theme},
 };
 
@@ -81,6 +82,22 @@ pub enum LineKind {
     Code,
     Table,
     Rule,
+    Graphic(GraphicCell),
+}
+
+/// A reserved row of a graphics placement.
+///
+/// Every row of the image gets its own `Line`, which keeps line indices and
+/// terminal rows one-to-one. `row_offset` lets the painter crop the top when the
+/// user scrolls into the middle of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphicCell {
+    pub image_id: u32,
+    pub placement_id: u32,
+    pub columns: u16,
+    pub rows: u16,
+    pub row_offset: u16,
+    pub left: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +134,8 @@ impl Line {
 
     #[must_use]
     pub fn is_blank(&self) -> bool {
-        self.spans.iter().all(|span| span.text.trim().is_empty())
+        !matches!(self.kind, LineKind::Graphic(_))
+            && self.spans.iter().all(|span| span.text.trim().is_empty())
     }
 }
 
@@ -130,6 +148,8 @@ pub struct LayoutOptions<'a> {
     pub width: usize,
     pub text_sizing: bool,
     pub images_enabled: bool,
+    pub graphics: bool,
+    pub images: Option<&'a ImageMap>,
     pub styled: bool,
     pub theme: &'a Theme,
 }
@@ -149,6 +169,7 @@ struct Layout<'a> {
     width: usize,
     out: Vec<Line>,
     highlighter: Highlighter,
+    next_placement: u32,
 }
 
 impl<'a> Layout<'a> {
@@ -158,6 +179,7 @@ impl<'a> Layout<'a> {
             width: options.width.max(10),
             out: Vec::new(),
             highlighter: Highlighter::new(options.theme),
+            next_placement: 1,
         }
     }
 
@@ -381,7 +403,15 @@ impl<'a> Layout<'a> {
     }
 
     fn image(&mut self, alt: &str, src: &str) {
+        if self.options.graphics {
+            if let Some(asset) = self.options.images.and_then(|images| images.get(src)) {
+                self.graphic(asset, alt);
+                return;
+            }
+        }
+
         let label = if alt.is_empty() { src } else { alt };
+        let label = sanitize(label);
         let prefix = if self.options.images_enabled {
             "[Image: "
         } else {
@@ -392,6 +422,48 @@ impl<'a> Layout<'a> {
             LineKind::Normal,
             1,
         ));
+        self.push_blank();
+    }
+
+    fn graphic(&mut self, asset: &ImageAsset, alt: &str) {
+        let (columns, rows) = image::display_box(asset, self.width, 30);
+        let placement_id = self.next_placement;
+        self.next_placement = self.next_placement.wrapping_add(1).max(1);
+        let left = self.width.saturating_sub(columns) / 2;
+
+        for row_offset in 0..rows {
+            self.out.push(Line::new(
+                Vec::new(),
+                LineKind::Graphic(GraphicCell {
+                    image_id: asset.id,
+                    placement_id,
+                    columns: u16::try_from(columns).unwrap_or(u16::MAX),
+                    rows: u16::try_from(rows).unwrap_or(u16::MAX),
+                    row_offset: u16::try_from(row_offset).unwrap_or(u16::MAX),
+                    left: u16::try_from(left).unwrap_or(u16::MAX),
+                }),
+                1,
+            ));
+        }
+
+        let caption = if alt.trim().is_empty() {
+            asset.caption.as_str()
+        } else {
+            alt
+        };
+        let caption = sanitize(caption);
+        let caption_width = UnicodeWidthStr::width(caption.as_str());
+        let caption_left = self.width.saturating_sub(caption_width) / 2;
+        if !caption.trim().is_empty() {
+            self.out.push(Line::new(
+                vec![Span::new(
+                    format!("{}{caption}", " ".repeat(caption_left)),
+                    self.muted_style(),
+                )],
+                LineKind::Normal,
+                1,
+            ));
+        }
         self.push_blank();
     }
 
@@ -1029,13 +1101,19 @@ fn sanitize_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
-    use crate::{doc::parse, theme::Theme};
+    use crate::{
+        doc::parse,
+        image::{ImageAsset, ImageMap},
+        theme::Theme,
+    };
 
     fn options<'a>(theme: &'a Theme, width: usize, text_sizing: bool) -> LayoutOptions<'a> {
         LayoutOptions {
             width,
             text_sizing,
             images_enabled: true,
+            graphics: false,
+            images: None,
             styled: true,
             theme,
         }
@@ -1093,5 +1171,58 @@ mod tests {
         for line in render.lines {
             assert!(line.width() <= 40, "line too wide: {:?}", line.plain_text());
         }
+    }
+
+    #[test]
+    fn graphics_reserve_rows_and_keep_the_caption() {
+        let document = parse("![Diagram](pic.png)\n\nAfter\n");
+        let theme = Theme::dark();
+        let mut images = ImageMap::new();
+        images.insert(
+            "pic.png".to_string(),
+            ImageAsset {
+                id: 42,
+                source: std::path::PathBuf::from("pic.png"),
+                pixel_width: 800,
+                pixel_height: 600,
+                png: Vec::new(),
+                caption: "pic.png".to_string(),
+            },
+        );
+        let render = layout(
+            &document,
+            &LayoutOptions {
+                width: 40,
+                text_sizing: false,
+                images_enabled: true,
+                graphics: true,
+                images: Some(&images),
+                styled: true,
+                theme: &theme,
+            },
+        );
+
+        let graphics: Vec<_> = render
+            .lines
+            .iter()
+            .filter_map(|line| match line.kind {
+                LineKind::Graphic(cell) => Some(cell),
+                _ => None,
+            })
+            .collect();
+        assert!(!graphics.is_empty());
+        assert_eq!(graphics[0].image_id, 42);
+        assert_eq!(graphics[0].row_offset, 0);
+        assert!(
+            graphics
+                .iter()
+                .all(|cell| cell.placement_id == graphics[0].placement_id)
+        );
+        assert!(
+            render
+                .lines
+                .iter()
+                .any(|line| line.plain_text().contains("Diagram"))
+        );
     }
 }

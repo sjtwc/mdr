@@ -4,6 +4,8 @@ pub mod app;
 pub mod cli;
 pub mod config;
 pub mod doc;
+pub mod image;
+pub mod kitty;
 pub mod layout;
 pub mod options;
 pub mod render;

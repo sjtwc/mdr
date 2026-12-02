@@ -56,6 +56,8 @@ fn render(theme: &Theme, styled: bool, text_sizing: bool, width: usize) -> Strin
             width,
             text_sizing,
             images_enabled: true,
+            graphics: false,
+            images: None,
             styled,
             theme,
         },

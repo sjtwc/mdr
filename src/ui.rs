@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::{self, Write},
     sync::{
         Arc,
@@ -21,7 +22,9 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::Document,
-    layout::{self, LayoutOptions, Line},
+    image::{ImageAsset, ImageMap},
+    kitty::{self, Registry, SourceRect},
+    layout::{self, GraphicCell, LayoutOptions, Line, LineKind},
     render::paint,
     term::TerminalGuard,
     theme::Theme,
@@ -30,11 +33,14 @@ use crate::{
 const SCROLL_POLL: Duration = Duration::from_millis(100);
 
 /// Run the full-screen reader.
+#[allow(clippy::too_many_arguments)]
 pub fn run_tui(
     document: &Document,
+    images: &ImageMap,
     name: &str,
     width_cap: u16,
     images_enabled: bool,
+    graphics: bool,
     theme: &Theme,
     text_sizing: bool,
 ) -> Result<()> {
@@ -42,9 +48,11 @@ pub fn run_tui(
     let (columns, rows) = terminal::size().context("failed to read the terminal size")?;
     let mut app = App::new(
         document,
+        images,
         name,
         width_cap,
         images_enabled,
+        graphics,
         theme,
         text_sizing,
     );
@@ -54,6 +62,8 @@ pub fn run_tui(
 
 struct App<'a> {
     document: &'a Document,
+    images: &'a ImageMap,
+    image_by_id: HashMap<u32, &'a ImageAsset>,
     theme: &'a Theme,
     name: String,
     lines: Vec<Line>,
@@ -62,20 +72,29 @@ struct App<'a> {
     article_width: usize,
     screen_width: u16,
     images_enabled: bool,
+    graphics: bool,
+    registry: Registry,
     text_sizing: bool,
+    help: bool,
 }
 
 impl<'a> App<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         document: &'a Document,
+        images: &'a ImageMap,
         name: &str,
         width_cap: u16,
         images_enabled: bool,
+        graphics: bool,
         theme: &'a Theme,
         text_sizing: bool,
     ) -> Self {
+        let image_by_id = images.values().map(|asset| (asset.id, asset)).collect();
         Self {
             document,
+            images,
+            image_by_id,
             theme,
             name: name.to_string(),
             lines: Vec::new(),
@@ -84,7 +103,10 @@ impl<'a> App<'a> {
             article_width: usize::from(width_cap),
             screen_width: 80,
             images_enabled,
+            graphics,
+            registry: Registry::new(),
             text_sizing,
+            help: false,
         }
     }
 
@@ -95,7 +117,7 @@ impl<'a> App<'a> {
         let mut dirty = true;
         loop {
             if interrupt.load(Ordering::Relaxed) {
-                return Ok(());
+                return self.finish();
             }
             if dirty {
                 self.draw(rows)?;
@@ -108,7 +130,7 @@ impl<'a> App<'a> {
                         if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
                     {
                         if self.handle_key(key, rows) {
-                            return Ok(());
+                            return self.finish();
                         }
                         dirty = true;
                     }
@@ -131,7 +153,20 @@ impl<'a> App<'a> {
         }
     }
 
+    /// Remove graphics before leaving the reader.
+    fn finish(&mut self) -> Result<()> {
+        if self.graphics {
+            let mut stdout = io::stdout();
+            stdout
+                .write_all(self.registry.cleanup().as_bytes())
+                .context("failed to delete image placements")?;
+            stdout.flush().context("failed to flush graphics cleanup")?;
+        }
+        Ok(())
+    }
+
     fn reflow(&mut self, columns: u16) {
+        let anchor = self.visible_anchor();
         self.screen_width = columns.max(1);
         let available = usize::from(columns.saturating_sub(2)).max(10);
         let width = available.min(usize::from(self.width_cap)).max(10);
@@ -142,14 +177,33 @@ impl<'a> App<'a> {
                 width,
                 text_sizing: self.text_sizing,
                 images_enabled: self.images_enabled,
+                graphics: self.graphics,
+                images: Some(self.images),
                 styled: true,
                 theme: self.theme,
             },
         );
         self.lines = rendered.lines;
+        if let Some(anchor) = anchor {
+            if let Some(index) = self
+                .lines
+                .iter()
+                .position(|line| line.plain_text().starts_with(anchor.as_str()))
+            {
+                self.scroll = index;
+            }
+        }
     }
 
-    fn draw(&self, rows: u16) -> Result<()> {
+    fn visible_anchor(&self) -> Option<String> {
+        self.lines
+            .iter()
+            .skip(self.scroll)
+            .find(|line| !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_)))
+            .map(|line| line.plain_text().chars().take(32).collect())
+    }
+
+    fn draw(&mut self, rows: u16) -> Result<()> {
         let mut stdout = io::stdout();
         let content_height = usize::from(rows.saturating_sub(1));
         let max_scroll = self.max_scroll(content_height);
@@ -161,6 +215,17 @@ impl<'a> App<'a> {
         let mut line_index = scroll;
         while screen_row < content_height && line_index < self.lines.len() {
             let line = &self.lines[line_index];
+            if let LineKind::Graphic(cell) = line.kind {
+                let remaining = usize::from(cell.rows.saturating_sub(cell.row_offset));
+                let visible_rows = remaining.min(content_height - screen_row);
+                if visible_rows > 0 {
+                    self.paint_graphic(&mut stdout, cell, remaining, left, screen_row)?;
+                }
+                screen_row += visible_rows.max(1);
+                line_index += visible_rows.max(1);
+                continue;
+            }
+
             let text = paint::paint_line(line, self.theme, true, self.text_sizing, false);
             queue!(stdout, MoveTo(left as u16, screen_row as u16), Print(text))?;
             let advance = if self.text_sizing && line.scale > 1 {
@@ -170,6 +235,14 @@ impl<'a> App<'a> {
             };
             screen_row += advance;
             line_index += advance;
+        }
+
+        for command in self.registry.finish_frame() {
+            queue!(stdout, Print(command))?;
+        }
+
+        if self.help {
+            draw_help(&mut stdout, self.screen_width, rows)?;
         }
 
         if rows > 0 {
@@ -187,12 +260,53 @@ impl<'a> App<'a> {
         stdout.flush().context("failed to flush the terminal")
     }
 
+    fn paint_graphic(
+        &mut self,
+        stdout: &mut io::Stdout,
+        cell: GraphicCell,
+        image_rows: usize,
+        left: usize,
+        screen_row: usize,
+    ) -> Result<()> {
+        let Some(asset) = self.image_by_id.get(&cell.image_id) else {
+            return Ok(());
+        };
+        for command in self.registry.transmit(asset.id, &asset.png) {
+            queue!(stdout, Print(command))?;
+        }
+
+        let source = crop_rect(asset, cell, image_rows);
+        let placement = kitty::place(
+            cell.image_id,
+            cell.placement_id,
+            cell.columns,
+            u16::try_from(image_rows).unwrap_or(cell.rows),
+            source,
+            -1,
+        );
+        self.registry.mark_visible(cell.image_id, cell.placement_id);
+        queue!(
+            stdout,
+            MoveTo(
+                u16::try_from(left + usize::from(cell.left)).unwrap_or(u16::MAX),
+                u16::try_from(screen_row).unwrap_or(u16::MAX)
+            ),
+            Print(placement)
+        )?;
+        Ok(())
+    }
+
     fn status(&self, max_scroll: usize, scroll: usize) -> String {
         let percent = scroll
             .saturating_mul(100)
             .checked_div(max_scroll)
             .unwrap_or(100);
-        format!(" {}  {}%  q quit  j/k scroll ", self.name, percent.min(100))
+        let mut status = format!(" {}  {}% ", self.name, percent.min(100));
+        if self.images_enabled && !self.graphics {
+            status.push_str("images: text only  ");
+        }
+        status.push_str("q quit  j/k scroll  ? help ");
+        status
     }
 
     fn max_scroll(&self, content_height: usize) -> usize {
@@ -203,14 +317,33 @@ impl<'a> App<'a> {
         let content_height = usize::from(rows.saturating_sub(1)).max(1);
         let max_scroll = self.max_scroll(content_height);
 
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return true;
+        }
+
+        if self.help {
+            match key.code {
+                KeyCode::Char('?') | KeyCode::Esc => self.help = false,
+                KeyCode::Char('q') => return true,
+                _ => {}
+            }
+            return false;
+        }
+
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return true,
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return true,
+            KeyCode::Char('?') => self.help = true,
             KeyCode::Char('j') | KeyCode::Down => {
                 self.scroll = (self.scroll + 1).min(max_scroll);
             }
             KeyCode::Char('k') | KeyCode::Up => {
                 self.scroll = self.scroll.saturating_sub(1);
+            }
+            KeyCode::Char('d') => {
+                self.scroll = (self.scroll + content_height / 2).min(max_scroll);
+            }
+            KeyCode::Char('u') => {
+                self.scroll = self.scroll.saturating_sub(content_height / 2);
             }
             KeyCode::PageDown | KeyCode::Char(' ') => {
                 self.scroll = (self.scroll + content_height).min(max_scroll);
@@ -244,6 +377,27 @@ impl<'a> App<'a> {
     }
 }
 
+fn crop_rect(asset: &ImageAsset, cell: GraphicCell, visible_rows: usize) -> Option<SourceRect> {
+    let total_rows = usize::from(cell.rows);
+    if total_rows == 0 || (cell.row_offset == 0 && visible_rows >= total_rows) {
+        return None;
+    }
+
+    let offset = usize::from(cell.row_offset);
+    let end = offset.saturating_add(visible_rows).min(total_rows);
+    let pixel_height = u64::from(asset.pixel_height);
+    let start_y = pixel_height.saturating_mul(offset as u64) / total_rows as u64;
+    let end_y = pixel_height.saturating_mul(end as u64) / total_rows as u64;
+    let height = end_y.saturating_sub(start_y).max(1);
+
+    Some(SourceRect {
+        x: 0,
+        y: u32::try_from(start_y).unwrap_or(u32::MAX),
+        width: asset.pixel_width,
+        height: u32::try_from(height).unwrap_or(u32::MAX),
+    })
+}
+
 #[cfg(unix)]
 fn install_signal_handlers(interrupt: &Arc<AtomicBool>) {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -255,6 +409,57 @@ fn install_signal_handlers(interrupt: &Arc<AtomicBool>) {
 
 #[cfg(not(unix))]
 fn install_signal_handlers(_interrupt: &Arc<AtomicBool>) {}
+
+const HELP_LINES: &[&str] = &[
+    "mdr — reader help",
+    "",
+    "j / k, arrows   scroll one line",
+    "d / u           half page",
+    "Space / b       page",
+    "g / G           top / bottom",
+    "?               close help",
+    "q / Esc         quit",
+];
+
+fn draw_help(stdout: &mut io::Stdout, screen_width: u16, rows: u16) -> Result<()> {
+    let content_height = usize::from(rows.saturating_sub(1));
+    let screen_width = usize::from(screen_width);
+    let width = screen_width.saturating_sub(4).min(52);
+    let height = HELP_LINES.len() + 2;
+    if width < 24 || content_height < height {
+        return Ok(());
+    }
+
+    let inner = width - 4;
+    let left = (screen_width - width) / 2;
+    let top = (content_height - height) / 2;
+    let top_border = format!("┌{}┐", "─".repeat(width - 2));
+    let bottom_border = format!("└{}┘", "─".repeat(width - 2));
+
+    for row in 0..height {
+        let text = if row == 0 {
+            top_border.clone()
+        } else if row + 1 == height {
+            bottom_border.clone()
+        } else {
+            let line = HELP_LINES[row - 1];
+            let line: String = line.chars().take(inner).collect();
+            let padding = inner.saturating_sub(UnicodeWidthStr::width(line.as_str()));
+            format!("│ {line}{} │", " ".repeat(padding))
+        };
+        queue!(
+            stdout,
+            MoveTo(
+                u16::try_from(left).unwrap_or(u16::MAX),
+                u16::try_from(top + row).unwrap_or(u16::MAX)
+            ),
+            SetAttribute(Attribute::Reverse),
+            Print(text),
+            SetAttribute(Attribute::Reset)
+        )?;
+    }
+    Ok(())
+}
 
 fn pad_to_width(text: &str, width: usize) -> String {
     let mut out = truncate_to_width(text, width);
@@ -280,4 +485,45 @@ fn truncate_to_width(text: &str, width: usize) -> String {
         used += character_width;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crop_rect;
+    use crate::{image::ImageAsset, layout::GraphicCell};
+
+    fn asset() -> ImageAsset {
+        ImageAsset {
+            id: 1,
+            source: std::path::PathBuf::from("pic.png"),
+            pixel_width: 320,
+            pixel_height: 200,
+            png: Vec::new(),
+            caption: "pic".to_string(),
+        }
+    }
+
+    fn cell(row_offset: u16, rows: u16) -> GraphicCell {
+        GraphicCell {
+            image_id: 1,
+            placement_id: 1,
+            columns: 20,
+            rows,
+            row_offset,
+            left: 0,
+        }
+    }
+
+    #[test]
+    fn full_visibility_has_no_crop() {
+        assert!(crop_rect(&asset(), cell(0, 10), 10).is_none());
+    }
+
+    #[test]
+    fn partial_visibility_crops_by_row_proportion() {
+        let source = crop_rect(&asset(), cell(5, 10), 5);
+        let source = source.expect("crop");
+        assert_eq!(source.y, 100);
+        assert_eq!(source.height, 100);
+    }
 }

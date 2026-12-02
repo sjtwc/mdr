@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Local PNG/JPEG/WebP/GIF images rendered through the Kitty graphics protocol on
+  Kitty and Ghostty, with captions as the fallback.
+- Pure Kitty encoder for chunked PNG transmission, placement, cropping, and
+  deletion, plus a session registry that removes offscreen placements.
+- Image resolution relative to the document, decode and prescale, aspect-preserving
+  cell boxes capped at 30 rows, and centered captions.
+- Help overlay (`?`), half-page scrolling (`d`/`u`), and a text-only images warning
+  in the status bar.
+
+### Changed
+
+- Image layout now reserves graphics rows in the TUI; stream mode keeps captions.
+- Resize reflow preserves the first visible line as a scroll anchor.
+
 ## [0.1.0-alpha.3](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.2...v0.1.0-alpha.3) - 2026-12-02
 
 ### Added

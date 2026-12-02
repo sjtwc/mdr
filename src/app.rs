@@ -1,4 +1,7 @@
-use std::io::{self, IsTerminal, Write};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::Path,
+};
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser};
@@ -6,7 +9,7 @@ use clap::{CommandFactory, Parser};
 use crate::{
     cli::Cli,
     config::Config,
-    doc,
+    doc, image, kitty,
     layout::{self, LayoutOptions},
     render::paint,
     source::{self, DocumentInput, Mode},
@@ -38,11 +41,16 @@ pub fn run() -> Result<()> {
             let document = doc::parse(&input.text);
             let theme = Theme::resolve(config.render.theme);
             let text_sizing = config.text_sizing_enabled();
+            let graphics = config.images.enabled && kitty::probe::detect().graphics;
+            let base_dir = input.path.as_deref().and_then(Path::parent);
+            let images = image::prepare(&document, base_dir, graphics);
             match ui::run_tui(
                 &document,
+                &images,
                 &input.name,
                 config.render.width,
                 config.images.enabled,
+                graphics,
                 &theme,
                 text_sizing,
             ) {
@@ -77,6 +85,8 @@ fn write_stream(input: &DocumentInput, config: &Config, styled: bool) -> Result<
             width,
             text_sizing,
             images_enabled: config.images.enabled,
+            graphics: false,
+            images: None,
             styled,
             theme: &theme,
         },

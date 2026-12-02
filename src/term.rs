@@ -1,9 +1,10 @@
-use std::io;
+use std::io::{self, IsTerminal};
 
 use anyhow::{Context, Result};
 use crossterm::{
     cursor,
     event::{DisableMouseCapture, EnableMouseCapture},
+    style::Print,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 
@@ -42,6 +43,9 @@ impl Drop for TerminalGuard {
 
 /// Restore the terminal without assuming it is currently in the alternate screen.
 pub fn best_effort_restore() {
+    if io::stdout().is_terminal() {
+        let _ = crossterm::execute!(io::stdout(), Print(crate::kitty::encode::delete_all()));
+    }
     let _ = crossterm::execute!(
         io::stdout(),
         DisableMouseCapture,
