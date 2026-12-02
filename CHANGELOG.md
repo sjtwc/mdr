@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- M0 presentation contract: TUI by default on a TTY, stream mode for `--print`
+  and pipes, and `/dev/tty` key input when stdin is piped.
+- Scrollable TUI skeleton with `j`/`k`, arrows, page keys, `g`/`G`, mouse wheel,
+  resize handling, and `q`/Esc/Ctrl-C exit.
+- Plain and ANSI/OSC 8 styled stream rendering with control-character
+  sanitization.
+- TOML config loading and CLI overrides for width, theme, images, remote assets,
+  Mermaid, watch, color, and config path.
+- Terminal guard, panic hook, and SIGTERM/SIGHUP/SIGINT cleanup.
+- Unit, CLI, and PTY tests, including piped-stdin TUI coverage.
+
 ## [0.1.0-alpha.1] - 2026-12-02
 
 ### Added

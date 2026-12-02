@@ -42,14 +42,16 @@ just doctor          # verify required tools are installed
 
 ## Structure
 
-See [ARCHITECTURE.md](ARCHITECTURE.md). The short version:
+See [ARCHITECTURE.md](ARCHITECTURE.md). The current M0 modules are:
 
-- `src/doc` parses Markdown into a document IR.
-- `src/layout` measures text and reserves graphic boxes.
-- `src/render` paints either a screen viewport or a stdout stream.
-- `src/kitty` owns the graphics protocol encoder and placement policy.
-- `src/image` resolves, decodes, caches, and fetches images.
-- `src/ui` owns the TUI event loop, scroll, search, TOC, links, and cleanup.
+- `src/cli.rs`, `src/config.rs`, `src/options.rs` — flags, TOML config, enums.
+- `src/source.rs` — file/stdin input and mode selection.
+- `src/render.rs` — plain/styled Markdown rendering; M1 replaces this with the
+  document IR and layout engine.
+- `src/ui.rs` — full-screen reader, scrolling, status bar, resize.
+- `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
+
+Planned modules: `doc`, `layout`, `kitty`, `image`.
 
 ## Testing
 

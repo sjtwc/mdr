@@ -1,0 +1,141 @@
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    io::{Read, Write},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+fn run_shell_in_pty(script: &str) -> (String, bool) {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("open pty");
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", script]);
+    let mut child = pair.slave.spawn_command(command).expect("spawn in pty");
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().expect("pty reader");
+    let mut output = Vec::new();
+    reader.read_to_end(&mut output).expect("read pty output");
+    let status = child.wait().expect("wait for child");
+    (
+        String::from_utf8_lossy(&output).to_string(),
+        status.success(),
+    )
+}
+
+#[test]
+fn no_args_in_a_tty_prints_help() {
+    let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");
+    let (output, success) = run_shell_in_pty(&format!("'{binary}'"));
+    assert!(success);
+    assert!(
+        output.contains("Usage:"),
+        "help was not printed: {output:?}"
+    );
+}
+
+#[test]
+fn print_in_a_tty_is_styled() {
+    let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");
+    let (output, success) = run_shell_in_pty(&format!("printf '# Hello\\n' | '{binary}' --print"));
+    assert!(success);
+    assert!(
+        output.contains("\x1b[1m"),
+        "styled heading missing: {output:?}"
+    );
+    assert!(
+        !output.contains("\x1b[?1049h"),
+        "--print should not open the TUI"
+    );
+}
+
+#[test]
+fn piped_stdin_opens_tui_and_quits_cleanly() {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("open pty");
+
+    let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");
+    let script = format!("printf '# Hello\\n\\nBody text\\n' | '{binary}'");
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", &script]);
+
+    let mut child = pair.slave.spawn_command(command).expect("spawn mdr in pty");
+    drop(pair.slave);
+
+    let mut writer = pair.master.take_writer().expect("pty writer");
+    let mut reader = pair.master.try_clone_reader().expect("pty reader");
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let reader_captured = Arc::clone(&captured);
+    let reader_thread = thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => reader_captured
+                    .lock()
+                    .expect("capture lock")
+                    .extend_from_slice(&buffer[..count]),
+            }
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_reader = false;
+    while Instant::now() < deadline {
+        let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+        if text.contains("\x1b[?1049h") && text.contains("Hello") {
+            saw_reader = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    writer.write_all(b"q").expect("send quit");
+    writer.flush().expect("flush quit");
+    drop(writer);
+
+    let mut exited = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().expect("wait for mdr").is_some() {
+            exited = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !exited {
+        let _ = child.kill();
+    }
+    let _ = reader_thread.join();
+
+    let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+    assert!(saw_reader, "TUI never rendered: {text:?}");
+    assert!(exited, "TUI did not exit after q: {text:?}");
+    assert!(
+        text.contains("\x1b[?1049h"),
+        "missing alternate-screen enter"
+    );
+    assert!(
+        text.contains("\x1b[?1049l"),
+        "missing alternate-screen leave"
+    );
+}

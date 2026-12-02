@@ -1,18 +1,11 @@
-use clap::Parser;
+use std::process::ExitCode;
 
-#[derive(Debug, Parser)]
-#[command(
-    name = "mdr",
-    version,
-    about = "A fast, native Markdown reader for Kitty-compatible terminals",
-    long_about = None,
-)]
-struct Cli {}
-
-fn main() {
-    Cli::parse();
-    println!(
-        "mdr {} — scaffold only; the viewer is not implemented yet",
-        mdr_cli::VERSION
-    );
+fn main() -> ExitCode {
+    match mdr_cli::app::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("mdr: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
