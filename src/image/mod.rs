@@ -1,15 +1,21 @@
-//! Local image resolution, decode, and prescale.
+//! Image resolution, decode, prescale, cache, and remote fetch.
+
+mod remote;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
+    env,
     io::Cursor,
     path::{Path, PathBuf},
+    sync::{Arc, mpsc::Receiver},
 };
 
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, ImageFormat, ImageReader};
 
 use crate::doc::{Block, Document, ListItem};
+
+pub use remote::{RemoteConfig, RemoteRequest, RemoteResult, fetch_remote, start_remote};
 
 /// Fallback cell size when the terminal does not report pixel metrics.
 pub const CELL_WIDTH: u32 = 8;
@@ -21,7 +27,7 @@ pub const MAX_PIXELS: u32 = 2048;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageAsset {
     pub id: u32,
-    pub source: PathBuf,
+    pub source: String,
     pub pixel_width: u32,
     pub pixel_height: u32,
     pub png: Vec<u8>,
@@ -29,35 +35,84 @@ pub struct ImageAsset {
 }
 
 /// Images keyed by the Markdown source string.
-pub type ImageMap = HashMap<String, ImageAsset>;
+pub type ImageMap = HashMap<String, Arc<ImageAsset>>;
 
-/// Load local images referenced by block-level image blocks.
-///
-/// Remote URLs, inline images, and unreadable files are skipped; the layout
-/// falls back to a caption for them.
+/// Result of resolving images before the reader starts.
+#[derive(Debug, Default)]
+pub struct PreparedImages {
+    pub images: ImageMap,
+    pub pending: HashSet<String>,
+    pub receiver: Option<Receiver<RemoteResult>>,
+}
+
+/// Load local images and schedule remote images for background fetching.
 #[must_use]
-pub fn prepare(document: &Document, base_dir: Option<&Path>, enabled: bool) -> ImageMap {
+pub fn prepare(
+    document: &Document,
+    base_dir: Option<&Path>,
+    enabled: bool,
+    remote: &RemoteConfig,
+) -> PreparedImages {
     if !enabled {
-        return ImageMap::new();
+        return PreparedImages::default();
     }
 
     let mut sources = BTreeSet::new();
     collect_sources(&document.blocks, &mut sources);
 
     let mut images = ImageMap::new();
+    let mut pending = HashSet::new();
+    let mut requests = Vec::new();
     let mut next_id = 1_u32;
+
     for source in sources {
         if is_remote(&source) {
+            let caption = caption_for(&source);
+            if let Some(asset) = remote::load_cached(next_id, &source, &caption, remote) {
+                images.insert(source, Arc::new(asset));
+                next_id += 1;
+                continue;
+            }
+            if remote.enabled {
+                pending.insert(source.clone());
+                requests.push(RemoteRequest {
+                    id: next_id,
+                    source,
+                    caption,
+                });
+                next_id += 1;
+            }
             continue;
         }
+
         let path = resolve_path(&source, base_dir);
         let caption = caption_for(&source);
         if let Ok(asset) = load_local(next_id, &path, &caption) {
-            images.insert(source, asset);
+            images.insert(source, Arc::new(asset));
             next_id += 1;
         }
     }
-    images
+
+    let receiver = if requests.is_empty() {
+        None
+    } else {
+        Some(start_remote(requests, remote.clone()))
+    };
+
+    PreparedImages {
+        images,
+        pending,
+        receiver,
+    }
+}
+
+/// Default cache root: `$XDG_CACHE_HOME/mdr` or `~/.cache/mdr`.
+#[must_use]
+pub fn default_cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = env::var_os("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(dir).join("mdr"));
+    }
+    env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").join("mdr"))
 }
 
 fn collect_sources(blocks: &[Block], out: &mut BTreeSet<String>) {
@@ -99,7 +154,8 @@ fn resolve_path(source: &str, base_dir: Option<&Path>) -> PathBuf {
 }
 
 fn caption_for(source: &str) -> String {
-    Path::new(source)
+    let path = source.split(['?', '#']).next().unwrap_or(source);
+    Path::new(path)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(source)
@@ -138,11 +194,28 @@ fn load_local(id: u32, path: &Path, caption: &str) -> Result<ImageAsset> {
 
     Ok(ImageAsset {
         id,
-        source: path.to_path_buf(),
+        source: path.display().to_string(),
         pixel_width,
         pixel_height,
         png,
         caption: caption.to_string(),
+    })
+}
+
+fn asset_from_png(id: u32, source: String, caption: String, png: Vec<u8>) -> Result<ImageAsset> {
+    let image = image::load_from_memory_with_format(&png, ImageFormat::Png)
+        .context("failed to decode cached PNG")?;
+    let (pixel_width, pixel_height) = (image.width(), image.height());
+    if pixel_width == 0 || pixel_height == 0 {
+        bail!("empty cached image");
+    }
+    Ok(ImageAsset {
+        id,
+        source,
+        pixel_width,
+        pixel_height,
+        png,
+        caption,
     })
 }
 
@@ -197,13 +270,13 @@ pub fn display_box(
 mod tests {
     use std::path::Path;
 
-    use super::{ImageAsset, display_box, prepare};
+    use super::{ImageAsset, RemoteConfig, display_box, prepare};
     use crate::doc::parse;
 
     fn asset(width: u32, height: u32) -> ImageAsset {
         ImageAsset {
             id: 1,
-            source: Path::new("test.png").to_path_buf(),
+            source: "test.png".to_string(),
             pixel_width: width,
             pixel_height: height,
             png: Vec::new(),
@@ -225,9 +298,28 @@ mod tests {
     }
 
     #[test]
-    fn prepare_skips_remote_and_inline_sources() {
-        let document = parse("![alt](https://example.com/a.png)\n\n![alt](missing.png)\n");
-        let images = prepare(&document, None, true);
-        assert!(images.is_empty());
+    fn prepare_skips_remote_when_network_is_disabled() {
+        let document = parse("![alt](https://example.com/a.png)\n");
+        let remote = RemoteConfig {
+            enabled: false,
+            cache_dir: None,
+            ..RemoteConfig::default()
+        };
+        let prepared = prepare(&document, None, true, &remote);
+        assert!(prepared.images.is_empty());
+        assert!(prepared.pending.is_empty());
+        assert!(prepared.receiver.is_none());
+    }
+
+    #[test]
+    fn prepare_skips_missing_local_sources() {
+        let document = parse("![alt](missing.png)\n");
+        let prepared = prepare(
+            &document,
+            Some(Path::new(".")),
+            true,
+            &RemoteConfig::default(),
+        );
+        assert!(prepared.images.is_empty());
     }
 }

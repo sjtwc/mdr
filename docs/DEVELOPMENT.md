@@ -52,7 +52,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 - `src/render/` — ANSI, OSC 8, OSC 66, and plain/styled stream painting.
 - `src/theme.rs` — dark/light palettes and automatic detection.
 - `src/kitty/` — pure graphics encoder, environment probing, session registry.
-- `src/image/` — local image resolution, decode, prescale, and PNG encoding.
+- `src/image/` — local/remote image resolution, decode, prescale, disk cache, and
+  background HTTPS fetching.
 - `src/ui.rs` — full-screen reader, scrolling, help, graphics placement, cleanup.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
 

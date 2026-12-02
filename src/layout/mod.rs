@@ -2,7 +2,7 @@
 
 mod highlight;
 
-use std::mem;
+use std::{collections::HashSet, mem};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -150,6 +150,8 @@ pub struct LayoutOptions<'a> {
     pub images_enabled: bool,
     pub graphics: bool,
     pub images: Option<&'a ImageMap>,
+    pub pending: Option<&'a HashSet<String>>,
+    pub max_image_rows: usize,
     pub cell_width: u32,
     pub cell_height: u32,
     pub styled: bool,
@@ -410,6 +412,14 @@ impl<'a> Layout<'a> {
                 self.graphic(asset, alt);
                 return;
             }
+            if self
+                .options
+                .pending
+                .is_some_and(|pending| pending.contains(src))
+            {
+                self.loading_image(alt, src);
+                return;
+            }
         }
 
         let label = if alt.is_empty() { src } else { alt };
@@ -427,11 +437,25 @@ impl<'a> Layout<'a> {
         self.push_blank();
     }
 
+    fn loading_image(&mut self, alt: &str, src: &str) {
+        let label = if alt.is_empty() { src } else { alt };
+        let label = sanitize(label);
+        self.out.push(Line::new(
+            vec![Span::new(
+                format!("[Image loading: {label}]"),
+                self.muted_style(),
+            )],
+            LineKind::Normal,
+            1,
+        ));
+        self.push_blank();
+    }
+
     fn graphic(&mut self, asset: &ImageAsset, alt: &str) {
         let (columns, rows) = image::display_box(
             asset,
             self.width,
-            30,
+            self.options.max_image_rows,
             self.options.cell_width,
             self.options.cell_height,
         );
@@ -1108,6 +1132,8 @@ fn sanitize_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
     use crate::{
         doc::parse,
@@ -1122,6 +1148,8 @@ mod tests {
             images_enabled: true,
             graphics: false,
             images: None,
+            pending: None,
+            max_image_rows: 30,
             cell_width: 8,
             cell_height: 17,
             styled: true,
@@ -1190,14 +1218,14 @@ mod tests {
         let mut images = ImageMap::new();
         images.insert(
             "pic.png".to_string(),
-            ImageAsset {
+            Arc::new(ImageAsset {
                 id: 42,
-                source: std::path::PathBuf::from("pic.png"),
+                source: "pic.png".to_string(),
                 pixel_width: 800,
                 pixel_height: 600,
                 png: Vec::new(),
                 caption: "pic.png".to_string(),
-            },
+            }),
         );
         let render = layout(
             &document,
@@ -1207,6 +1235,8 @@ mod tests {
                 images_enabled: true,
                 graphics: true,
                 images: Some(&images),
+                pending: None,
+                max_image_rows: 30,
                 cell_width: 8,
                 cell_height: 17,
                 styled: true,

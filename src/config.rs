@@ -44,7 +44,6 @@ impl Default for RenderConfig {
     }
 }
 
-#[allow(dead_code)] // Most fields are consumed by the image and remote-asset milestones.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ImagesConfig {

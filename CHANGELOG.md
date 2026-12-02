@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Image resolution relative to the document, decode and prescale, aspect-preserving
   cell boxes capped at 30 rows, and centered captions.
 - Terminal cell pixel metrics from crossterm when available, with an 8×17 fallback.
+- Remote HTTPS images fetched in a three-worker background pool, with a loading
+  placeholder and anchored reflow when each image arrives.
+- Disk cache under `$XDG_CACHE_HOME/mdr/remote` keyed by SHA-256 of the URL, with
+  size-based pruning.
+- Remote security defaults: HTTPS-only, `--allow-http` opt-in, content-type
+  allowlist, timeout, redirect limit, response-size and pixel caps, and
+  loopback/private-network blocking (`MDR_ALLOW_PRIVATE_NETWORK=1` to override).
 - Help overlay (`?`), half-page scrolling (`d`/`u`), and a text-only images warning
   in the status bar.
 
@@ -23,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Image layout now reserves graphics rows in the TUI; stream mode keeps captions.
 - Resize reflow preserves the first visible line as a scroll anchor.
+- TUI redraws clear text line-by-line instead of using `ESC[2J`, so Kitty images
+  survive redraw and resize.
+- Remote image bytes are validated by magic, tolerating mislabeled content types
+  such as an `image/jpeg` response containing PNG data.
 
 ## [0.1.0-alpha.3](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.2...v0.1.0-alpha.3) - 2026-12-02
 

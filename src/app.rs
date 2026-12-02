@@ -1,6 +1,7 @@
 use std::{
     io::{self, IsTerminal, Write},
     path::Path,
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -43,14 +44,26 @@ pub fn run() -> Result<()> {
             let text_sizing = config.text_sizing_enabled();
             let graphics = config.images.enabled && kitty::probe::detect().graphics;
             let base_dir = input.path.as_deref().and_then(Path::parent);
-            let images = image::prepare(&document, base_dir, graphics);
+            let remote_config = image::RemoteConfig {
+                enabled: config.images.remote,
+                allow_http: config.images.allow_http,
+                allow_private_network: std::env::var_os("MDR_ALLOW_PRIVATE_NETWORK").is_some(),
+                timeout: Duration::from_secs(config.images.timeout_seconds),
+                max_bytes: config.images.max_bytes,
+                max_pixels: config.images.max_pixels,
+                cache_dir: image::default_cache_dir(),
+                cache_max_bytes: config.images.cache_mb.saturating_mul(1024 * 1024),
+            };
+            let prepared = image::prepare(&document, base_dir, graphics, &remote_config);
+            let max_image_rows = usize::from(config.images.max_image_height).max(1);
             match ui::run_tui(
                 &document,
-                &images,
+                prepared,
                 &input.name,
                 config.render.width,
                 config.images.enabled,
                 graphics,
+                max_image_rows,
                 &theme,
                 text_sizing,
             ) {
@@ -87,6 +100,8 @@ fn write_stream(input: &DocumentInput, config: &Config, styled: bool) -> Result<
             images_enabled: config.images.enabled,
             graphics: false,
             images: None,
+            pending: None,
+            max_image_rows: usize::from(config.images.max_image_height).max(1),
             cell_width: image::CELL_WIDTH,
             cell_height: image::CELL_HEIGHT,
             styled,
