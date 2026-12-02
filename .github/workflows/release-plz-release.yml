@@ -1,0 +1,46 @@
+name: Release-plz release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-plz-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: release
+        uses: release-plz/action@038b3bb42de75ac07329d69e588c76d35563f038 # v0.5.148
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      - name: Dispatch dist release
+        if: steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASES: ${{ steps.release.outputs.releases }}
+        run: |
+          tag=$(printf '%s' "$RELEASES" | jq -r '.[0].tag')
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            echo "could not determine release tag" >&2
+            exit 1
+          fi
+          echo "Dispatching dist release for $tag"
+          gh workflow run release.yml --ref main --field "tag=$tag"

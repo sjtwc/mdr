@@ -1,0 +1,10 @@
+[workspace]
+# Cargo-dist expects a tag like v0.1.0; release-plz's default is
+# <package>-v<version>, so force the unified form.
+git_tag_name = "v{{ version }}"
+# Cargo-dist creates the GitHub Release and attaches artifacts. Release-plz
+# only publishes the crate and creates the tag.
+git_release_enable = false
+# The crate is a library + binary; semver checks are not useful pre-1.0.
+semver_check = false
+changelog_path = "CHANGELOG.md"
