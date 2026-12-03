@@ -345,7 +345,10 @@ impl<'a> App<'a> {
         self.lines
             .iter()
             .skip(self.scroll)
-            .find(|line| !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_)))
+            .find(|line| {
+                !line.is_blank()
+                    && !matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder)
+            })
             .map(|line| line.plain_text().chars().take(32).collect())
     }
 
@@ -392,7 +395,7 @@ impl<'a> App<'a> {
     }
 
     fn is_focusable(line: &Line) -> bool {
-        !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_))
+        !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder)
     }
 
     fn find_focusable_forward(lines: &[Line], start: usize) -> Option<usize> {
@@ -1409,7 +1412,7 @@ fn build_matcher(query: &str) -> Option<Regex> {
 fn compute_matches(lines: &[Line], matcher: &Regex) -> Vec<Match> {
     let mut matches = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
-        if matches!(line.kind, LineKind::Graphic(_)) {
+        if matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder) {
             continue;
         }
         let text = line.plain_text();

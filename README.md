@@ -6,9 +6,10 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M3 reader UX + M4 remote images.** The CLI, document IR, layout,
+> **Status: M3 reader UX + M4 remote assets.** The CLI, document IR, layout,
 > themes, syntax highlighting, Nvim-style navigation, search, TOC, link handling,
-> and local/remote Kitty graphics are in place. Watch, SVG, and Mermaid are upcoming.
+> and local/remote Kitty graphics with SVG support are in place. Watch and Mermaid
+> are upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -26,16 +27,16 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - GFM callouts, task lists, strikethrough, autolinks, footnotes, description lists,
   boxed tables, and syntax-highlighted code fences.
 - OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
-- Local PNG, JPEG, WebP, and GIF images render through Kitty graphics on Kitty and
-  Ghostty; other terminals show captions.
-- Remote HTTPS images load in the background with a loading placeholder, are
+- Local and remote PNG, JPEG, WebP, GIF, and SVG images render through Kitty
+  graphics on Kitty and Ghostty; other terminals show captions.
+- Remote HTTPS images load in the background with a provisional image box, are
   cached under `~/.cache/mdr/remote`, and fall back to captions on failure.
 - Incremental `/` and `?` search with smartcase, match highlighting, `n`/`N`,
   table of contents (`t`), link cycling, and jump history.
 
 ## Planned features
 
-- SVG rendering and Mermaid diagrams.
+- Mermaid diagrams.
 - File watch/reload with anchored scroll position.
 - Better table cell formatting and nested callouts.
 - Kitty and Ghostty first; tmux falls back to styled text without graphics.
