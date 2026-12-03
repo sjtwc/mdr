@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.5...v0.1.0-alpha.6) - 2026-12-03
+
+### Other
+
+- point install instructions at 0.1.0-alpha.5 ([#22](https://github.com/sjtwc/mdr/pull/22))
+
 ## [0.1.0-alpha.5](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.4...v0.1.0-alpha.5) - 2026-12-02
 
 ### Added
