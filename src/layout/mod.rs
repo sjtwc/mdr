@@ -5,7 +5,7 @@ mod highlight;
 use std::{collections::HashSet, mem};
 
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::model::{Block, CalloutKind, Document, Inline, ListItem, TableAlign, plain_text},
@@ -83,6 +83,7 @@ pub enum LineKind {
     Table,
     Rule,
     Graphic(GraphicCell),
+    Placeholder,
 }
 
 /// A reserved row of a graphics placement.
@@ -417,7 +418,7 @@ impl<'a> Layout<'a> {
                 .pending
                 .is_some_and(|pending| pending.contains(src))
             {
-                self.loading_image(alt, src);
+                self.placeholder_image(alt, src);
                 return;
             }
         }
@@ -437,17 +438,46 @@ impl<'a> Layout<'a> {
         self.push_blank();
     }
 
-    fn loading_image(&mut self, alt: &str, src: &str) {
+    fn placeholder_image(&mut self, alt: &str, src: &str) {
+        let columns = self.width.clamp(10, 80);
+        let rows = self.options.max_image_rows.clamp(3, 6);
+        let left = self.width.saturating_sub(columns) / 2;
+        let inner = columns.saturating_sub(2);
+
         let label = if alt.is_empty() { src } else { alt };
-        let label = sanitize(label);
-        self.out.push(Line::new(
-            vec![Span::new(
-                format!("[Image loading: {label}]"),
-                self.muted_style(),
-            )],
-            LineKind::Normal,
-            1,
-        ));
+        let label = sanitize(&format!("loading image… {label}"));
+        let label = truncate_text(&label, inner);
+        let label_width = UnicodeWidthStr::width(label.as_str());
+        let label_left = inner.saturating_sub(label_width) / 2;
+        let label_right = inner.saturating_sub(label_width).saturating_sub(label_left);
+
+        let border = self.border_style();
+        let muted = self.muted_style();
+        let base = self.base_style();
+        for row in 0..rows {
+            let mut spans = vec![Span::new(" ".repeat(left), base)];
+            if row == 0 {
+                spans.push(Span::new(format!("┌{}┐", "─".repeat(inner)), border));
+            } else if row + 1 == rows {
+                spans.push(Span::new(format!("└{}┘", "─".repeat(inner)), border));
+            } else {
+                spans.push(Span::new("│", border));
+                if row == rows / 2 {
+                    spans.push(Span::new(
+                        format!(
+                            "{}{label}{}",
+                            " ".repeat(label_left),
+                            " ".repeat(label_right)
+                        ),
+                        muted,
+                    ));
+                } else {
+                    spans.push(Span::new(" ".repeat(inner), base));
+                }
+                spans.push(Span::new("│", border));
+            }
+            self.out.push(Line::new(spans, LineKind::Placeholder, 1));
+        }
         self.push_blank();
     }
 
@@ -1111,6 +1141,20 @@ fn callout_color(theme: &Theme, kind: CalloutKind) -> Rgb {
     }
 }
 
+fn truncate_text(text: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0_usize;
+    for character in text.chars() {
+        let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+        if used.saturating_add(character_width) > width {
+            break;
+        }
+        out.push(character);
+        used = used.saturating_add(character_width);
+    }
+    out
+}
+
 fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
@@ -1132,7 +1176,7 @@ fn sanitize_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
     use crate::{
@@ -1209,6 +1253,49 @@ mod tests {
         for line in render.lines {
             assert!(line.width() <= 40, "line too wide: {:?}", line.plain_text());
         }
+    }
+
+    #[test]
+    fn pending_remote_images_reserve_a_placeholder_box() {
+        let document = parse("![Tea](https://example.com/tea.jpg)\n\nAfter\n");
+        let theme = Theme::dark();
+        let mut pending = HashSet::new();
+        pending.insert("https://example.com/tea.jpg".to_string());
+        let render = layout(
+            &document,
+            &LayoutOptions {
+                width: 60,
+                text_sizing: false,
+                images_enabled: true,
+                graphics: true,
+                images: None,
+                pending: Some(&pending),
+                max_image_rows: 30,
+                cell_width: 8,
+                cell_height: 17,
+                styled: true,
+                theme: &theme,
+            },
+        );
+
+        let placeholders = render
+            .lines
+            .iter()
+            .filter(|line| matches!(line.kind, LineKind::Placeholder))
+            .count();
+        assert!(placeholders >= 3);
+        assert!(
+            render
+                .lines
+                .iter()
+                .any(|line| line.plain_text().contains("loading image"))
+        );
+        assert!(
+            render
+                .lines
+                .iter()
+                .all(|line| !matches!(line.kind, LineKind::Graphic(_)))
+        );
     }
 
     #[test]

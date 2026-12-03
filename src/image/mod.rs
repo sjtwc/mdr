@@ -1,10 +1,11 @@
 //! Image resolution, decode, prescale, cache, and remote fetch.
 
 mod remote;
+mod svg;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    env,
+    env, fs,
     io::Cursor,
     path::{Path, PathBuf},
     sync::{Arc, mpsc::Receiver},
@@ -87,7 +88,13 @@ pub fn prepare(
 
         let path = resolve_path(&source, base_dir);
         let caption = caption_for(&source);
-        if let Ok(asset) = load_local(next_id, &path, &caption) {
+        if let Ok(asset) = load_local(
+            next_id,
+            &path,
+            &caption,
+            remote.max_bytes,
+            remote.max_pixels,
+        ) {
             images.insert(source, Arc::new(asset));
             next_id += 1;
         }
@@ -162,9 +169,32 @@ fn caption_for(source: &str) -> String {
         .to_string()
 }
 
-fn load_local(id: u32, path: &Path, caption: &str) -> Result<ImageAsset> {
-    let reader = ImageReader::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?
+fn load_local(
+    id: u32,
+    path: &Path,
+    caption: &str,
+    max_bytes: u64,
+    max_pixels: u64,
+) -> Result<ImageAsset> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if bytes.len() as u64 > max_bytes {
+        bail!("image is too large: {}", path.display());
+    }
+
+    if svg::is_svg_path(path) || svg::looks_like_svg(&bytes) {
+        let (png, pixel_width, pixel_height) = svg::rasterize(&bytes, max_pixels)
+            .with_context(|| format!("failed to render {}", path.display()))?;
+        return Ok(ImageAsset {
+            id,
+            source: path.display().to_string(),
+            pixel_width,
+            pixel_height,
+            png,
+            caption: caption.to_string(),
+        });
+    }
+
+    let reader = ImageReader::new(Cursor::new(bytes.as_slice()))
         .with_guessed_format()
         .with_context(|| format!("failed to detect image format for {}", path.display()))?;
 
@@ -178,13 +208,24 @@ fn load_local(id: u32, path: &Path, caption: &str) -> Result<ImageAsset> {
         bail!("unsupported image format for {}", path.display());
     }
 
-    let decoded = reader
+    let (width, height) = ImageReader::new(Cursor::new(bytes.as_slice()))
+        .with_guessed_format()
+        .with_context(|| format!("failed to detect image format for {}", path.display()))?
+        .into_dimensions()
+        .with_context(|| format!("failed to read dimensions for {}", path.display()))?;
+    if width == 0 || height == 0 {
+        bail!("empty image {}", path.display());
+    }
+    if u64::from(width).saturating_mul(u64::from(height)) > max_pixels {
+        bail!("image exceeds the pixel limit: {}", path.display());
+    }
+
+    let decoded = ImageReader::new(Cursor::new(bytes.as_slice()))
+        .with_guessed_format()
+        .with_context(|| format!("failed to detect image format for {}", path.display()))?
         .decode()
         .with_context(|| format!("failed to decode {}", path.display()))?;
     let (pixel_width, pixel_height) = (decoded.width(), decoded.height());
-    if pixel_width == 0 || pixel_height == 0 {
-        bail!("empty image {}", path.display());
-    }
 
     let mut image = decoded;
     if image.width() > MAX_PIXELS || image.height() > MAX_PIXELS {

@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use ureq::Agent;
 use url::{Host, Url};
 
-use super::{ImageAsset, MAX_PIXELS, asset_from_png, encode_png};
+use super::{ImageAsset, MAX_PIXELS, asset_from_png, encode_png, svg};
 use crate::VERSION;
 
 /// Policy for remote image fetching.
@@ -197,6 +197,19 @@ fn decode_remote(
         return Err(format!("unsupported content type: {mime}"));
     }
 
+    if mime == "image/svg+xml" || svg::looks_like_svg(bytes) {
+        let (png, width, height) = svg::rasterize(bytes, max_pixels)
+            .map_err(|error| format!("failed to render SVG: {error:#}"))?;
+        return Ok(ImageAsset {
+            id: request.id,
+            source: request.source.clone(),
+            pixel_width: width,
+            pixel_height: height,
+            png,
+            caption: request.caption.clone(),
+        });
+    }
+
     // Content-Type is not trustworthy for extensionless or mislabeled URLs
     // (for example a `.jpg` URL can actually serve PNG bytes). Sniff the magic
     // and require it to be one of the formats we support.
@@ -336,7 +349,7 @@ fn is_documentation_v6(ip: std::net::Ipv6Addr) -> bool {
 fn allowed_mime(mime: &str) -> bool {
     matches!(
         mime,
-        "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif"
+        "image/png" | "image/jpeg" | "image/jpg" | "image/webp" | "image/gif" | "image/svg+xml"
     )
 }
 
@@ -467,7 +480,7 @@ mod tests {
         assert!(allowed_mime("image/webp"));
         assert!(allowed_mime("image/gif"));
         assert!(!allowed_mime("text/html"));
-        assert!(!allowed_mime("image/svg+xml"));
+        assert!(allowed_mime("image/svg+xml"));
     }
 
     #[test]

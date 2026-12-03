@@ -33,11 +33,63 @@ fn parse_blocks<'a>(parent: &'a AstNode<'a>) -> Vec<Block> {
             blocks.extend(parse_blocks(child));
             continue;
         }
+        if matches!(child.data.borrow().value, NodeValue::Paragraph) {
+            blocks.extend(parse_paragraph(child));
+            continue;
+        }
         if let Some(block) = parse_block(child) {
             blocks.push(block);
         }
     }
     blocks
+}
+
+fn parse_paragraph<'a>(node: &'a AstNode<'a>) -> Vec<Block> {
+    let inlines = parse_inlines(node);
+    if let Some(images) = standalone_images(&inlines) {
+        return images;
+    }
+    vec![Block::Paragraph { inlines }]
+}
+
+/// Treat a paragraph made only of images (or links wrapping images) as
+/// block-level images, so README badges and logo rows render as graphics.
+fn standalone_images(inlines: &[Inline]) -> Option<Vec<Block>> {
+    let mut images = Vec::new();
+    for inline in inlines {
+        match inline {
+            Inline::Image { alt, src, title } => images.push(Block::Image {
+                alt: alt.clone(),
+                src: src.clone(),
+                title: title.clone(),
+            }),
+            Inline::Link { children, .. } => {
+                let mut meaningful = children.iter().filter(|child| !is_blank_inline(child));
+                let first = meaningful.next()?;
+                if meaningful.next().is_some() {
+                    return None;
+                }
+                if let Inline::Image { alt, src, title } = first {
+                    images.push(Block::Image {
+                        alt: alt.clone(),
+                        src: src.clone(),
+                        title: title.clone(),
+                    });
+                } else {
+                    return None;
+                }
+            }
+            Inline::Text(text) if text.trim().is_empty() => {}
+            Inline::SoftBreak | Inline::LineBreak => {}
+            _ => return None,
+        }
+    }
+    (!images.is_empty()).then_some(images)
+}
+
+fn is_blank_inline(inline: &Inline) -> bool {
+    matches!(inline, Inline::SoftBreak | Inline::LineBreak)
+        || matches!(inline, Inline::Text(text) if text.trim().is_empty())
 }
 
 fn parse_block<'a>(node: &'a AstNode<'a>) -> Option<Block> {
@@ -230,6 +282,18 @@ mod tests {
                 .iter()
                 .any(|inline| matches!(inline, Inline::Link { .. }))
         );
+    }
+
+    #[test]
+    fn lifts_standalone_images_and_badge_links_to_blocks() {
+        let markdown = "![A](a.png)\n\n[![B](b.svg)](https://example.com)\n\n[![C](c.svg)](x) [![D](d.svg)](y)\n\nText ![E](e.png)\n";
+        let document = parse(markdown);
+        assert!(document.blocks.len() >= 5);
+        assert!(matches!(document.blocks[0], Block::Image { .. }));
+        assert!(matches!(document.blocks[1], Block::Image { .. }));
+        assert!(matches!(document.blocks[2], Block::Image { .. }));
+        assert!(matches!(document.blocks[3], Block::Image { .. }));
+        assert!(matches!(document.blocks[4], Block::Paragraph { .. }));
     }
 
     #[test]

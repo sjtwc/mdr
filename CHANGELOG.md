@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SVG support for local and remote images via `resvg`, with external resources
+  disabled and rasterization capped by the configured pixel limit.
+- Pending remote images reserve a compact provisional box instead of a single-line
+  placeholder, reducing layout shift when the image arrives.
+- Standalone image paragraphs, including linked badge images such as README
+  badges, are normalized to block images so they render as graphics.
 - Focus-line navigation with Nvim-style motions: `j`/`k`, `Ctrl-d`/`Ctrl-u`,
   `Ctrl-f`/`Ctrl-b`, `Ctrl-e`/`Ctrl-y`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`,
   `{`/`}`, and `]h`/`[h`.
