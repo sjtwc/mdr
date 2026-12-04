@@ -52,7 +52,6 @@ pub struct Theme {
     pub table_header: Rgb,
     pub diff_add: Rgb,
     pub diff_remove: Rgb,
-    pub focus_bg: Rgb,
     pub search_bg: Rgb,
     pub search_fg: Rgb,
     pub callouts: CalloutColors,
@@ -83,7 +82,6 @@ impl Theme {
             table_header: Rgb::new(255, 255, 255),
             diff_add: Rgb::new(95, 255, 135),
             diff_remove: Rgb::new(255, 95, 95),
-            focus_bg: Rgb::new(45, 48, 58),
             search_bg: Rgb::new(110, 85, 0),
             search_fg: Rgb::new(255, 255, 255),
             callouts: CalloutColors {
@@ -120,7 +118,6 @@ impl Theme {
             table_header: Rgb::new(0, 0, 0),
             diff_add: Rgb::new(0, 135, 0),
             diff_remove: Rgb::new(175, 0, 0),
-            focus_bg: Rgb::new(230, 235, 242),
             search_bg: Rgb::new(255, 235, 130),
             search_fg: Rgb::new(0, 0, 0),
             callouts: CalloutColors {

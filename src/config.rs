@@ -206,14 +206,26 @@ impl Config {
                 if env::var_os("TMUX").is_some() {
                     return false;
                 }
-                let term = env::var("TERM").unwrap_or_default().to_ascii_lowercase();
-                let program = env::var("TERM_PROGRAM")
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                term.contains("kitty") || program == "kitty" || program == "ghostty"
+                let term = env::var("TERM").unwrap_or_default();
+                let program = env::var("TERM_PROGRAM").unwrap_or_default();
+                auto_text_sizing(&term, &program)
             }
         }
     }
+}
+
+/// Automatic OSC 66 policy.
+///
+/// Ghostty parses OSC 66 but does not render it yet, which can make headings
+/// disappear. Keep automatic sizing to Kitty; users can force it with
+/// `--text-sizing on`.
+fn auto_text_sizing(term: &str, program: &str) -> bool {
+    let term = term.to_ascii_lowercase();
+    let program = program.to_ascii_lowercase();
+    if program == "ghostty" {
+        return false;
+    }
+    term.contains("kitty") || program == "kitty"
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -232,8 +244,17 @@ fn default_path() -> Option<PathBuf> {
 mod tests {
     use clap::Parser;
 
-    use super::{Config, FileConfig};
+    use super::{Config, FileConfig, auto_text_sizing};
     use crate::{cli::Cli, options::ThemeChoice};
+
+    #[test]
+    fn auto_text_sizing_is_kitty_only() {
+        assert!(auto_text_sizing("xterm-kitty", ""));
+        assert!(auto_text_sizing("xterm-256color", "kitty"));
+        assert!(!auto_text_sizing("xterm-ghostty", "ghostty"));
+        assert!(!auto_text_sizing("xterm-kitty", "ghostty"));
+        assert!(!auto_text_sizing("xterm-256color", ""));
+    }
 
     #[test]
     fn defaults_are_book_like_and_watchful() {
