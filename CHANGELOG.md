@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Automatic OSC 66 heading scaling is now Kitty-only; Ghostty headings use the
+  styled bold/color fallback because Ghostty parses but does not render OSC 66.
+- Image sizing keeps small images at natural size and scales large images to fit
+  the article width plus a viewport-relative height cap.
+- The focus line is now internal: the document cursor background and gutter
+  marker were removed.
+
+### Fixed
+
+- `k` and other backward motions now skip blank separator lines correctly instead
+  of snapping back to the current line.
+
 ## [0.1.0-alpha.6](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.5...v0.1.0-alpha.6) - 2026-12-03
 
 ### Added

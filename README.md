@@ -22,13 +22,14 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - `cat file.md | mdr` reads the document from stdin and keys from `/dev/tty`.
 - `mdr --print file.md` writes styled text on a TTY and plain text when piped.
 - `mdr file.md > out.txt` writes plain text with no escape leakage.
-- Book-like layout: a 100-column cap, centered on wider terminals, with H1 at 3x
-  and H2/H3 at 2x through OSC 66 on Kitty and Ghostty.
+- Book-like layout: a 100-column cap, centered on wider terminals, with OSC 66
+  heading scaling on Kitty and a styled bold/color fallback on Ghostty.
 - GFM callouts, task lists, strikethrough, autolinks, footnotes, description lists,
   boxed tables, and syntax-highlighted code fences.
 - OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
 - Local and remote PNG, JPEG, WebP, GIF, and SVG images render through Kitty
-  graphics on Kitty and Ghostty; other terminals show captions.
+  graphics on Kitty and Ghostty; small images keep their natural size and large
+  images scale to fit the article width and viewport height.
 - Remote HTTPS images load in the background with a provisional image box, are
   cached under `~/.cache/mdr/remote`, and fall back to captions on failure.
 - Incremental `/` and `?` search with smartcase, match highlighting, `n`/`N`,
@@ -78,8 +79,10 @@ pixel count, limited to image content types, and fetched through a three-worker
 background pool. Loopback and private-network URLs are rejected unless
 `MDR_ALLOW_PRIVATE_NETWORK=1` is set.
 
-OSC 66 heading scaling is enabled automatically on Kitty and Ghostty, disabled
-under tmux, and can be forced with `--text-sizing on` or `MDR_TEXT_SIZING=1`.
+OSC 66 heading scaling is enabled automatically on Kitty only; Ghostty 1.4
+parses but does not render OSC 66, so headings use the styled fallback there.
+It is disabled under tmux and can be forced with `--text-sizing on` or
+`MDR_TEXT_SIZING=1`.
 
 ## Keys
 
@@ -106,6 +109,7 @@ under tmux, and can be forced with `--text-sizing on` or `MDR_TEXT_SIZING=1`.
 | `q` / `Ctrl-C` | Quit |
 
 Mouse wheel scrolls; clicking a line focuses it and opens a link on that line.
+Navigation uses an internal focus line without a document cursor highlight.
 
 ## Development
 

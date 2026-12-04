@@ -290,7 +290,7 @@ pub fn display_box(
         .max(1)
         .try_into()
         .unwrap_or(max_width);
-    let mut columns = natural_columns.min(max_width).max(10.min(max_width));
+    let mut columns = natural_columns.min(max_width).max(1);
 
     let aspect = f64::from(asset.pixel_height) / f64::from(asset.pixel_width);
     let mut rows =
@@ -336,6 +336,13 @@ mod tests {
         let (columns, rows) = display_box(&tall, 80, 30, 8, 17);
         assert_eq!(rows, 30);
         assert!(columns < 20);
+    }
+
+    #[test]
+    fn small_images_keep_their_natural_size() {
+        let icon = asset(16, 16);
+        let (columns, rows) = display_box(&icon, 80, 30, 8, 17);
+        assert_eq!((columns, rows), (2, 1));
     }
 
     #[test]
