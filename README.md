@@ -47,14 +47,14 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 The first alpha is published:
 
 ```bash
-cargo install mdr-cli --version 0.1.0-alpha.7
+cargo install mdr-cli --version 0.1.0-alpha.8
 ```
 
 Or use the release installer:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.7/mdr-cli-installer.sh | sh
+  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.8/mdr-cli-installer.sh | sh
 ```
 
 The crate is `mdr-cli`; the installed binary is `mdr`.
