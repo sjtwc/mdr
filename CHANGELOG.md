@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.6...v0.1.0-alpha.7) - 2026-12-04
+
+### Fixed
+
+- correct backward focus, Ghostty headings, and adaptive images ([#28](https://github.com/sjtwc/mdr/pull/28))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.6 ([#26](https://github.com/sjtwc/mdr/pull/26))
+
 ### Changed
 
 - Automatic OSC 66 heading scaling is now Kitty-only; Ghostty headings use the
