@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.8](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.7...v0.1.0-alpha.8) - 2026-12-04
+
+### Other
+
+- *(deps)* bump signal-hook from 0.3.18 to 0.4.6 ([#21](https://github.com/sjtwc/mdr/pull/21))
+- *(deps)* bump sha2 from 0.10.9 to 0.11.0 ([#20](https://github.com/sjtwc/mdr/pull/20))
+- point install instructions at 0.1.0-alpha.7 ([#30](https://github.com/sjtwc/mdr/pull/30))
+
 ## [0.1.0-alpha.7](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.6...v0.1.0-alpha.7) - 2026-12-04
 
 ### Fixed
