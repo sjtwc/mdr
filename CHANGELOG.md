@@ -7,8 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.6...v0.1.0-alpha.7) - 2026-12-04
+
+### Fixed
+
+- correct backward focus, Ghostty headings, and adaptive images ([#28](https://github.com/sjtwc/mdr/pull/28))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.6 ([#26](https://github.com/sjtwc/mdr/pull/26))
+
+### Changed
+
+- Automatic OSC 66 heading scaling is now Kitty-only; Ghostty headings use the
+  styled bold/color fallback because Ghostty parses but does not render OSC 66.
+- Image sizing keeps small images at natural size and scales large images to fit
+  the article width plus a viewport-relative height cap.
+- The focus line is now internal: the document cursor background and gutter
+  marker were removed.
+
+### Fixed
+
+- `k` and other backward motions now skip blank separator lines correctly instead
+  of snapping back to the current line.
+
+## [0.1.0-alpha.6](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.5...v0.1.0-alpha.6) - 2026-12-03
+
 ### Added
 
+- render SVG images and reserve provisional boxes ([#24](https://github.com/sjtwc/mdr/pull/24))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.5 ([#22](https://github.com/sjtwc/mdr/pull/22))
+
+## [0.1.0-alpha.5](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.4...v0.1.0-alpha.5) - 2026-12-02
+
+### Added
+
+- add Nvim-style navigation, search, TOC, and links ([#17](https://github.com/sjtwc/mdr/pull/17))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.4 ([#15](https://github.com/sjtwc/mdr/pull/15))
+
+### Added
+
+- SVG support for local and remote images via `resvg`, with external resources
+  disabled and rasterization capped by the configured pixel limit.
+- Pending remote images reserve a compact provisional box instead of a single-line
+  placeholder, reducing layout shift when the image arrives.
+- Standalone image paragraphs, including linked badge images such as README
+  badges, are normalized to block images so they render as graphics.
 - Focus-line navigation with Nvim-style motions: `j`/`k`, `Ctrl-d`/`Ctrl-u`,
   `Ctrl-f`/`Ctrl-b`, `Ctrl-e`/`Ctrl-y`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`,
   `{`/`}`, and `]h`/`[h`.

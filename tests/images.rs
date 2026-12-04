@@ -37,6 +37,23 @@ fn prepares_a_local_png_next_to_the_document() {
 }
 
 #[test]
+fn prepares_a_local_svg() {
+    let dir = tempdir().expect("temp dir");
+    fs::write(
+        dir.path().join("icon.svg"),
+        include_bytes!("fixtures/icon.svg"),
+    )
+    .expect("write fixture");
+
+    let document = parse("![Icon](icon.svg)\n");
+    let prepared = prepare(&document, Some(dir.path()), true, &offline());
+    let asset = prepared.images.get("icon.svg").expect("image loaded");
+
+    assert!(!asset.png.is_empty());
+    assert_eq!(asset.pixel_width, asset.pixel_height * 2);
+}
+
+#[test]
 fn missing_and_offline_remote_images_are_skipped() {
     let document = parse("![Remote](https://example.com/a.png)\n\n![Missing](nope.png)\n");
     let prepared = prepare(&document, Some(Path::new(".")), true, &offline());

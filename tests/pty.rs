@@ -415,3 +415,205 @@ Final paragraph.
     assert!(!text.contains("\x1b[2J"), "TUI used a full-screen clear");
     assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
 }
+
+#[test]
+fn k_moves_focus_back_across_blank_lines() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("focus.md");
+    fs::write(&document_path, "# Header\n\none\n\ntwo\n\nthree\n").expect("write document");
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("open pty");
+
+    let binary = env!("CARGO_BIN_EXE_mdr");
+    let mut command = CommandBuilder::new(binary);
+    command.arg(&document_path);
+    command.env("MDR_GRAPHICS", "0");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("TERM", "xterm-256color");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+
+    let mut child = pair.slave.spawn_command(command).expect("spawn mdr");
+    drop(pair.slave);
+
+    let mut writer = pair.master.take_writer().expect("pty writer");
+    let mut reader = pair.master.try_clone_reader().expect("pty reader");
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let reader_captured = Arc::clone(&captured);
+    let reader_thread = thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => reader_captured
+                    .lock()
+                    .expect("capture lock")
+                    .extend_from_slice(&buffer[..count]),
+            }
+        }
+    });
+
+    let last_status = || {
+        let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+        let marker = "\x1b[24;1H\x1b[7m";
+        let Some(start) = text.rfind(marker) else {
+            return String::new();
+        };
+        let start = start + marker.len();
+        let end = text[start..]
+            .find('\x1b')
+            .map(|offset| start + offset)
+            .unwrap_or(text.len());
+        text[start..end].to_string()
+    };
+    let wait_for_status = |needle: &str, deadline: Instant| {
+        while Instant::now() < deadline {
+            if last_status().contains(needle) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    };
+
+    assert!(
+        wait_for_status("1:7", Instant::now() + Duration::from_secs(5)),
+        "initial focus was not line 1: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"j").expect("j");
+    writer.flush().expect("flush j");
+    assert!(
+        wait_for_status("3:7", Instant::now() + Duration::from_secs(3)),
+        "j did not move to line 3: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"j").expect("j");
+    writer.flush().expect("flush j");
+    assert!(
+        wait_for_status("5:7", Instant::now() + Duration::from_secs(3)),
+        "j did not move to line 5: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"k").expect("k");
+    writer.flush().expect("flush k");
+    assert!(
+        wait_for_status("3:7", Instant::now() + Duration::from_secs(3)),
+        "k did not move back to line 3: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"q").expect("quit");
+    writer.flush().expect("flush quit");
+    drop(writer);
+
+    let mut exited = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().expect("wait for mdr").is_some() {
+            exited = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !exited {
+        let _ = child.kill();
+    }
+    let _ = reader_thread.join();
+
+    let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+    assert!(exited, "reader did not exit after q");
+    assert!(!text.contains('▌'), "focus gutter marker should be hidden");
+}
+
+#[test]
+fn ghostty_uses_styled_heading_fallback() {
+    let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");
+    let script = format!("printf '# Header\\n\\nBody\\n' | '{binary}' --tui");
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 20,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("open pty");
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", &script]);
+    command.env("TERM", "xterm-ghostty");
+    command.env("TERM_PROGRAM", "ghostty");
+    command.env("TERM_PROGRAM_VERSION", "1.4.0");
+    command.env("MDR_GRAPHICS", "0");
+    command.env_remove("MDR_TEXT_SIZING");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+
+    let mut child = pair.slave.spawn_command(command).expect("spawn mdr");
+    drop(pair.slave);
+
+    let mut writer = pair.master.take_writer().expect("pty writer");
+    let mut reader = pair.master.try_clone_reader().expect("pty reader");
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let reader_captured = Arc::clone(&captured);
+    let reader_thread = thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => reader_captured
+                    .lock()
+                    .expect("capture lock")
+                    .extend_from_slice(&buffer[..count]),
+            }
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_heading = false;
+    while Instant::now() < deadline {
+        let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+        if text.contains("Header") && text.contains("\x1b[?1049h") {
+            saw_heading = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    writer.write_all(b"q").expect("quit");
+    writer.flush().expect("flush quit");
+    drop(writer);
+
+    let mut exited = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().expect("wait for mdr").is_some() {
+            exited = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !exited {
+        let _ = child.kill();
+    }
+    let _ = reader_thread.join();
+
+    let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+    assert!(saw_heading, "header was not rendered: {text:?}");
+    assert!(exited, "reader did not exit after q");
+    assert!(
+        !text.contains("]66;"),
+        "Ghostty should not receive automatic OSC 66: {text:?}"
+    );
+}

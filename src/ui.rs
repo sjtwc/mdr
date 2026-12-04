@@ -130,7 +130,7 @@ pub fn run_tui(
         theme,
         text_sizing,
     );
-    app.reflow(columns);
+    app.reflow(columns, rows);
     app.run(rows)
 }
 
@@ -241,7 +241,7 @@ impl<'a> App<'a> {
                 dirty = true;
             }
             if self.drain_remote() {
-                self.reflow(self.screen_width);
+                self.reflow(self.screen_width, rows);
                 dirty = true;
             }
             if dirty {
@@ -266,7 +266,7 @@ impl<'a> App<'a> {
                     }
                     Event::Resize(columns, new_rows) => {
                         rows = new_rows;
-                        self.reflow(columns);
+                        self.reflow(columns, new_rows);
                         dirty = true;
                     }
                     _ => {}
@@ -290,7 +290,7 @@ impl<'a> App<'a> {
         Ok(())
     }
 
-    fn reflow(&mut self, columns: u16) {
+    fn reflow(&mut self, columns: u16, rows: u16) {
         let focus_anchor = self.lines.get(self.focus).map(Line::plain_text);
         let scroll_anchor = self.visible_anchor();
         let (cell_width, cell_height) = cell_metrics();
@@ -309,7 +309,7 @@ impl<'a> App<'a> {
                 graphics: self.graphics,
                 images: Some(&self.images),
                 pending: Some(&self.pending),
-                max_image_rows: self.max_image_rows,
+                max_image_rows: viewport_image_rows(self.max_image_rows, rows),
                 cell_width: self.cell_width,
                 cell_height: self.cell_height,
                 styled: true,
@@ -345,7 +345,10 @@ impl<'a> App<'a> {
         self.lines
             .iter()
             .skip(self.scroll)
-            .find(|line| !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_)))
+            .find(|line| {
+                !line.is_blank()
+                    && !matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder)
+            })
             .map(|line| line.plain_text().chars().take(32).collect())
     }
 
@@ -392,7 +395,7 @@ impl<'a> App<'a> {
     }
 
     fn is_focusable(line: &Line) -> bool {
-        !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_))
+        !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder)
     }
 
     fn find_focusable_forward(lines: &[Line], start: usize) -> Option<usize> {
@@ -451,12 +454,7 @@ impl<'a> App<'a> {
     }
 
     fn move_focus(&mut self, delta: isize, content_height: usize) {
-        let target = if delta >= 0 {
-            self.focus.saturating_add(delta as usize)
-        } else {
-            self.focus.saturating_sub((-delta) as usize)
-        };
-        self.set_focus(target);
+        self.focus = focus_after_move(&self.lines, self.focus, delta);
         self.ensure_focus_visible(content_height);
     }
 
@@ -861,15 +859,7 @@ impl<'a> App<'a> {
             }
         }
 
-        let mut rendered = apply_highlights(line, &highlights);
-        if line_index == self.focus {
-            for span in &mut rendered.spans {
-                if span.style.bg.is_none() {
-                    span.style.bg = Some(self.theme.focus_bg);
-                }
-            }
-        }
-        rendered
+        apply_highlights(line, &highlights)
     }
 
     fn draw(&mut self, rows: u16) -> Result<()> {
@@ -906,14 +896,6 @@ impl<'a> App<'a> {
             let rendered = self.render_line(line_index);
             let text = paint::paint_line(&rendered, self.theme, true, self.text_sizing, false);
             queue!(stdout, MoveTo(left as u16, screen_row as u16), Print(text))?;
-            if line_index == self.focus && left > 0 {
-                queue!(
-                    stdout,
-                    MoveTo((left - 1) as u16, screen_row as u16),
-                    Print(format!("{}▌", self.theme.link.fg())),
-                    Print("\x1b[0m")
-                )?;
-            }
             let advance = if self.text_sizing && line.scale > 1 {
                 usize::from(line.scale)
             } else {
@@ -1386,6 +1368,26 @@ impl<'a> App<'a> {
     }
 }
 
+fn viewport_image_rows(config_max: usize, rows: u16) -> usize {
+    let content_height = usize::from(rows.saturating_sub(1)).max(1);
+    let viewport_cap = (content_height * 3 / 5).max(1);
+    config_max.min(viewport_cap).max(1)
+}
+
+fn focus_after_move(lines: &[Line], from: usize, delta: isize) -> usize {
+    let target = if delta >= 0 {
+        from.saturating_add(delta as usize)
+    } else {
+        from.saturating_sub((-delta) as usize)
+    };
+    let found = if delta >= 0 {
+        App::find_focusable_forward(lines, target)
+    } else {
+        App::find_focusable_backward(lines, target)
+    };
+    found.unwrap_or(from)
+}
+
 fn pending_label(pending: Pending) -> &'static str {
     match pending {
         Pending::G => "g",
@@ -1409,7 +1411,7 @@ fn build_matcher(query: &str) -> Option<Regex> {
 fn compute_matches(lines: &[Line], matcher: &Regex) -> Vec<Match> {
     let mut matches = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
-        if matches!(line.kind, LineKind::Graphic(_)) {
+        if matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder) {
             continue;
         }
         let text = line.plain_text();
@@ -1756,7 +1758,7 @@ fn truncate_to_width(text: &str, width: usize) -> String {
 mod tests {
     use super::{
         Direction, Highlight, Match, apply_highlights, build_matcher, choose_match,
-        compute_matches, crop_rect, open_url, step_index,
+        compute_matches, crop_rect, focus_after_move, open_url, step_index, viewport_image_rows,
     };
     use crate::{
         image::ImageAsset,
@@ -1857,6 +1859,27 @@ mod tests {
         assert_eq!(highlighted.spans[1].text, "b");
         assert!(highlighted.spans[1].style.bold);
         assert_eq!(highlighted.spans[2].text, "c");
+    }
+
+    #[test]
+    fn focus_moves_backward_across_blank_lines() {
+        let lines = vec![
+            line("a"),
+            Line::blank(),
+            line("b"),
+            Line::blank(),
+            line("c"),
+        ];
+        assert_eq!(focus_after_move(&lines, 2, -1), 0);
+        assert_eq!(focus_after_move(&lines, 2, 1), 4);
+    }
+
+    #[test]
+    fn image_height_adapts_to_the_viewport() {
+        assert_eq!(viewport_image_rows(30, 24), 13);
+        assert_eq!(viewport_image_rows(30, 10), 5);
+        assert_eq!(viewport_image_rows(30, 2), 1);
+        assert_eq!(viewport_image_rows(4, 24), 4);
     }
 
     #[test]

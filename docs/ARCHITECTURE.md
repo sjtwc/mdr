@@ -38,21 +38,24 @@ syntax theme.
 
 Images are prepared before layout:
 
-1. `doc` keeps block-level `Image` nodes with alt text and source paths.
+1. `doc` keeps block-level `Image` nodes with alt text and source paths. Standalone
+   image paragraphs, including links wrapping badges, are lifted to block images.
 2. `image::prepare` resolves local paths relative to the document, decodes PNG,
-   JPEG, WebP, and GIF (first frame), prescales large images, and re-encodes them
-   as PNG. Unreadable images fall back to captions.
+   JPEG, WebP, and GIF (first frame), rasterizes SVG with `resvg`, prescales large
+   images, and re-encodes them as PNG. Unreadable images fall back to captions.
 3. Remote `https://` images are checked against the disk cache first. Cache misses
-   are queued for a three-worker background fetch; the layout shows a loading
-   placeholder until the result arrives, then reflows.
+   are queued for a three-worker background fetch; the layout reserves a
+   compact provisional image box until the result arrives, then reflows.
 4. Remote fetches are HTTPS-only by default, reject loopback/private/link-local
    addresses, enforce a timeout, a 3-redirect limit, a response-size cap, an image
-   content-type allowlist, and a pixel-count cap. Bytes are sniffed against the
-   actual image magic, so mislabeled URLs still work.
+   content-type allowlist (including SVG), and a pixel-count cap. Bytes are sniffed
+   against the actual image magic, so mislabeled URLs still work. SVG rendering
+   disables external resources and performs no network I/O.
 5. `layout` turns an image into `LineKind::Graphic` rows. Each row carries the
    image ID, placement ID, cell box, and row offset. The box preserves aspect
-   ratio using terminal cell metrics when available (fallback 8×17 px), is
-   centered in the article, and is capped by the configured row limit.
+   ratio using terminal cell metrics when available (fallback 8×17 px), keeps
+   small images at natural size, is centered in the article, and scales large
+   images to fit both the article width and a viewport-relative height cap.
 6. The TUI transmits each image once, places only visible rows, crops the source
    rectangle when the user scrolls into the middle of an image, and deletes
    offscreen placements. Exit and panic paths emit a delete-all command. Redraws
@@ -89,10 +92,12 @@ it falls back to stream mode.
 
 ## Reader UX
 
-The TUI keeps a focus line independent of the viewport. `j`/`k`, `Ctrl-d`/`Ctrl-u`,
-`Ctrl-f`/`Ctrl-b`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`, `{`/`}`, and `]h`/`[h`
-move focus and scroll it into view. Multi-key commands (`gg`, `zt`, `]h`, `gx`) use
-a short pending-key timeout with a status hint.
+The TUI keeps an internal focus line independent of the viewport. `j`/`k`,
+`Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`,
+`{`/`}`, and `]h`/`[h` move focus and scroll it into view. The focus line has no
+document cursor or highlight; only the viewport and status indicator move.
+Multi-key commands (`gg`, `zt`, `]h`, `gx`) use a short pending-key timeout with a
+status hint.
 
 `/` and `?` open an incremental search prompt. Matching is smartcase, matches are
 highlighted at character boundaries, and `n`/`N` follow the original direction with
@@ -177,11 +182,12 @@ Ghostty are detected from the environment.
 - Local images resolve relative to the Markdown file.
 - Remote images are HTTPS-only by default, fetched in the background, size/timeout
   limited, content-type filtered, and cached on disk.
-- Raster formats use `image`; SVG and Mermaid are later milestones. GIFs use the
-  first frame in v1.
+- Raster formats use `image`; SVG is rasterized with `resvg` with external
+  resources disabled. Mermaid is a later milestone. GIFs use the first frame in v1.
 - Prescale to a bounded pixel size, then let Kitty scale to the cell box.
 - Bounded disk cache under the user cache directory.
-- Every image has an alt-text/caption fallback and a loading placeholder.
+- Every image has an alt-text/caption fallback, and pending remote images reserve a
+  compact provisional box.
 - `--offline` disables new network requests but still uses the disk cache.
 - `MDR_ALLOW_PRIVATE_NETWORK=1` opts into loopback/private-network fetches for
   intranet documents.
@@ -189,8 +195,10 @@ Ghostty are detected from the environment.
 ## tmux
 
 v1 detects `$TMUX` and renders styled text without graphics or automatic OSC 66.
-`--text-sizing on` overrides the automatic check. A status warning explains the
-fallback. Passthrough is a later milestone.
+Automatic OSC 66 is limited to Kitty; Ghostty 1.4 parses but does not render it, so
+Ghostty headings use the styled fallback. `--text-sizing on` overrides the
+automatic check. A status warning explains the tmux fallback. Passthrough is a
+later milestone.
 
 ## Testing
 

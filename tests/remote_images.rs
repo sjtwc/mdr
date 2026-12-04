@@ -14,6 +14,7 @@ use mdr_cli::{
 use tempfile::tempdir;
 
 const PNG: &[u8] = include_bytes!("fixtures/pixel.png");
+const SVG: &[u8] = include_bytes!("fixtures/icon.svg");
 
 fn serve_once(
     body: &'static [u8],
@@ -82,6 +83,17 @@ fn caches_remote_images_on_disk() {
 
     assert_eq!(first.png, second.png);
     assert_eq!((second.pixel_width, second.pixel_height), (16, 16));
+}
+
+#[test]
+fn fetches_a_remote_svg() {
+    let (url, server) = serve_once(SVG, "image/svg+xml", "200 OK", None);
+    let asset = fetch_remote(&request(url), &remote_config(None)).expect("fetch svg");
+    server.join().expect("server");
+
+    assert!(!asset.png.is_empty());
+    assert_eq!(asset.pixel_width, asset.pixel_height * 2);
+    assert_eq!(asset.id, 5);
 }
 
 #[test]
