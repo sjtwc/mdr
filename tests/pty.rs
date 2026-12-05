@@ -264,7 +264,7 @@ Final paragraph.
     let pair = pty_system
         .openpty(PtySize {
             rows: 24,
-            cols: 100,
+            cols: 99,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -361,7 +361,7 @@ Final paragraph.
     writer.write_all(b"t").expect("open TOC");
     writer.flush().expect("flush TOC");
     assert!(
-        wait_for("TOC", Instant::now() + Duration::from_secs(3)),
+        wait_for("TOC  j/k select", Instant::now() + Duration::from_secs(3)),
         "t did not open the TOC"
     );
     writer.write_all(b"\x1b").expect("close TOC");
@@ -743,6 +743,7 @@ struct Session {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     captured: Arc<Mutex<Vec<u8>>>,
     reader: Option<thread::JoinHandle<()>>,
+    rows: u16,
 }
 
 impl Session {
@@ -781,6 +782,7 @@ impl Session {
             child,
             captured,
             reader: Some(handle),
+            rows,
         }
     }
 
@@ -796,6 +798,31 @@ impl Session {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if self.text().contains(needle) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn last_status(&self) -> String {
+        let text = self.text();
+        let marker = format!("\x1b[{};1H\x1b[7m", self.rows);
+        let Some(start) = text.rfind(&marker) else {
+            return String::new();
+        };
+        let start = start + marker.len();
+        let end = text[start..]
+            .find('\x1b')
+            .map(|offset| start + offset)
+            .unwrap_or(text.len());
+        text[start..end].to_string()
+    }
+
+    fn wait_for_status(&self, needle: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self.last_status().contains(needle) {
                 return true;
             }
             thread::sleep(Duration::from_millis(50));
@@ -1229,6 +1256,201 @@ fn image_only_changes_refresh_the_graphic() {
         retransmitted,
         "image-only change did not retransmit the graphic: {:?}",
         session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn sidebar_navigates_headings() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("outline.md");
+    let mut document = String::from("# Alpha\n\n");
+    for index in 0..40 {
+        document.push_str(&format!("filler {index}\n\n"));
+    }
+    document.push_str("## Beta\n\n");
+    for index in 0..40 {
+        document.push_str(&format!("beta filler {index}\n\n"));
+    }
+    document.push_str("## Gamma\n\n");
+    for index in 0..40 {
+        document.push_str(&format!("gamma filler {index}\n\n"));
+    }
+    fs::write(&document_path, document).expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 30, 120);
+    assert!(
+        session.wait_for("Contents", Duration::from_secs(5)),
+        "sidebar did not render: {:?}",
+        session.text()
+    );
+    assert!(
+        session.wait_for_status(" 1:", Duration::from_secs(5)),
+        "initial status was not line 1: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"\x0c");
+    assert!(
+        session.wait_for_status("j/k move", Duration::from_secs(3)),
+        "Ctrl-L did not focus the sidebar: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"j");
+    session.send(b"\r");
+    assert!(
+        session.wait_for_status(" 83:", Duration::from_secs(5)),
+        "Enter did not jump to Beta: {:?}",
+        session.last_status()
+    );
+    assert!(
+        !session.last_status().contains("j/k move"),
+        "focus did not return to the document: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"\x0c");
+    assert!(
+        session.wait_for_status("j/k move", Duration::from_secs(3)),
+        "Ctrl-L did not refocus the sidebar"
+    );
+    session.send(b"\x08");
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        !session.last_status().contains("j/k move"),
+        "Ctrl-H did not return to the document: {:?}",
+        session.last_status()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn narrow_terminals_hide_the_sidebar_and_keep_the_toc() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("narrow.md");
+    fs::write(
+        &document_path,
+        "# Alpha\n\nBody text.\n\n## Beta\n\nMore text.\n",
+    )
+    .expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("Alpha", Duration::from_secs(5)),
+        "document did not render"
+    );
+    assert!(
+        !session.text().contains("Contents"),
+        "sidebar should be hidden on a narrow terminal"
+    );
+
+    session.send(b"t");
+    assert!(
+        session.wait_for("TOC", Duration::from_secs(3)),
+        "t did not open the modal TOC on a narrow terminal: {:?}",
+        session.text()
+    );
+
+    session.send(b"\x1b");
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn resizing_toggles_the_sidebar() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("resize-sidebar.md");
+    let mut document = String::from("# Alpha\n\n");
+    for index in 0..40 {
+        document.push_str(&format!("line {index}\n\n"));
+    }
+    document.push_str("## Beta\n\nEnd.\n");
+    fs::write(&document_path, document).expect("write document");
+
+    let session = Session::start(plain_command(&document_path), 24, 120);
+    assert!(
+        session.wait_for("Contents", Duration::from_secs(5)),
+        "sidebar did not render on a wide terminal"
+    );
+
+    let before = session.len();
+    session.resize(24, 80);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let text = session.text();
+        if text[before.min(text.len())..].contains("Alpha") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let text = session.text();
+    assert!(
+        !text[before.min(text.len())..].contains("Contents"),
+        "sidebar was not hidden after shrinking: {:?}",
+        &text[before.min(text.len())..]
+    );
+
+    let before = session.len();
+    session.resize(24, 120);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut restored = false;
+    while Instant::now() < deadline {
+        let text = session.text();
+        if text[before.min(text.len())..].contains("Contents") {
+            restored = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(restored, "sidebar did not return after widening");
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn wide_terminals_toggle_the_sidebar_with_t() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("toggle-sidebar.md");
+    fs::write(
+        &document_path,
+        "# Alpha\n\nBody.\n\n## Beta\n\nMore body.\n",
+    )
+    .expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 120);
+    assert!(
+        session.wait_for("Contents", Duration::from_secs(5)),
+        "sidebar did not render on a wide terminal"
+    );
+
+    let before = session.len();
+    session.send(b"t");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let text = session.text();
+        if text[before.min(text.len())..].contains("Alpha") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let text = session.text();
+    assert!(
+        !text[before.min(text.len())..].contains("Contents"),
+        "t did not hide the sidebar: {:?}",
+        &text[before.min(text.len())..]
+    );
+
+    session.send(b"t");
+    assert!(
+        session.wait_for_status("j/k move", Duration::from_secs(3)),
+        "t did not show and focus the sidebar: {:?}",
+        session.last_status()
     );
 
     let text = session.quit();

@@ -35,13 +35,15 @@ use crate::{
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind, Span, TextStyle},
     render::paint,
     term::TerminalGuard,
-    theme::Theme,
+    theme::{Rgb, Theme},
     watch::{self, FileWatcher},
 };
 
 const SCROLL_POLL: Duration = Duration::from_millis(100);
 const PENDING_TIMEOUT: Duration = Duration::from_millis(700);
 const HALF_PAGE_MIN: usize = 1;
+const SIDEBAR_WIDTH: usize = 28;
+const SIDEBAR_MIN_COLUMNS: u16 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Direction {
@@ -165,6 +167,13 @@ struct App<'a> {
     status_message: Option<String>,
     width_cap: u16,
     article_width: usize,
+    article_left: usize,
+    sidebar_pref: bool,
+    sidebar_visible: bool,
+    sidebar_focused: bool,
+    sidebar_index: usize,
+    sidebar_scroll: usize,
+    sidebar_left: usize,
     screen_width: u16,
     screen_height: u16,
     images_enabled: bool,
@@ -216,6 +225,13 @@ impl<'a> App<'a> {
             status_message: None,
             width_cap: options.width_cap,
             article_width: usize::from(options.width_cap),
+            article_left: 0,
+            sidebar_pref: true,
+            sidebar_visible: false,
+            sidebar_focused: false,
+            sidebar_index: 0,
+            sidebar_scroll: 0,
+            sidebar_left: 0,
             screen_width: 80,
             screen_height: 24,
             images_enabled: options.images_enabled,
@@ -407,9 +423,15 @@ impl<'a> App<'a> {
         self.cell_height = cell_height;
         self.screen_width = columns.max(1);
         self.screen_height = rows.max(1);
-        let available = usize::from(columns.saturating_sub(2)).max(10);
-        let width = available.min(usize::from(self.width_cap)).max(10);
-        self.article_width = width;
+        let geometry = sidebar_geometry(self.screen_width, self.width_cap, self.sidebar_pref);
+        self.sidebar_visible = geometry.visible;
+        self.sidebar_left = geometry.sidebar_left;
+        self.article_left = geometry.article_left;
+        self.article_width = geometry.article_width;
+        if !geometry.visible {
+            self.sidebar_focused = false;
+        }
+        let width = geometry.article_width;
         let rendered = layout::layout(
             &self.document,
             &LayoutOptions {
@@ -680,6 +702,16 @@ impl<'a> App<'a> {
             .unwrap_or_else(|| self.toc.entries.len().saturating_sub(1));
         if self.toc.entries.is_empty() {
             self.toc.open = false;
+            self.sidebar_index = 0;
+            self.sidebar_scroll = 0;
+        } else {
+            if !self.sidebar_focused {
+                self.sidebar_index = self.toc.index;
+            }
+            self.sidebar_index = self.sidebar_index.min(self.toc.entries.len() - 1);
+            self.sidebar_scroll = self
+                .sidebar_scroll
+                .min(self.toc.entries.len().saturating_sub(1));
         }
     }
 
@@ -955,7 +987,7 @@ impl<'a> App<'a> {
                 Clear(ClearType::CurrentLine)
             )?;
         }
-        let left = usize::from(self.screen_width).saturating_sub(self.article_width) / 2;
+        let left = self.article_left;
         let mut screen_row = 0;
         let mut line_index = scroll;
         while screen_row < content_height && line_index < self.lines.len() {
@@ -987,6 +1019,10 @@ impl<'a> App<'a> {
             queue!(stdout, Print(command))?;
         }
 
+        if self.sidebar_visible {
+            self.draw_sidebar(&mut stdout, rows)?;
+        }
+
         if self.toc.open {
             draw_toc(&mut stdout, self.screen_width, rows, &self.toc, self.theme)?;
         }
@@ -1008,6 +1044,225 @@ impl<'a> App<'a> {
         }
 
         stdout.flush().context("failed to flush the terminal")
+    }
+
+    fn current_heading_index(&self) -> usize {
+        self.toc
+            .entries
+            .iter()
+            .rposition(|entry| entry.line <= self.scroll)
+            .unwrap_or(0)
+    }
+
+    /// Visible range of sidebar entries and the scroll offset used to draw it.
+    fn sidebar_view(&mut self, content_height: usize) -> (usize, usize) {
+        let entries = self.toc.entries.len();
+        if entries == 0 || content_height <= 1 {
+            self.sidebar_scroll = 0;
+            return (0, 0);
+        }
+
+        let visible = (content_height - 1).min(entries);
+        let anchor = if self.sidebar_focused {
+            self.sidebar_index
+        } else {
+            self.current_heading_index()
+        };
+        let start = anchor
+            .saturating_sub(visible / 2)
+            .min(entries.saturating_sub(visible));
+        self.sidebar_scroll = start;
+        (start, visible)
+    }
+
+    fn draw_sidebar(&mut self, stdout: &mut io::Stdout, rows: u16) -> Result<()> {
+        let content_height = usize::from(rows.saturating_sub(1));
+        if content_height == 0 || self.sidebar_left == 0 {
+            return Ok(());
+        }
+
+        let left = self.sidebar_left;
+        let separator = left.saturating_sub(1);
+        let inner = usize::from(self.screen_width)
+            .saturating_sub(left)
+            .saturating_sub(1)
+            .max(1);
+        let theme = self.theme;
+
+        for row in 0..content_height {
+            queue!(
+                stdout,
+                MoveTo(
+                    u16::try_from(separator).unwrap_or(u16::MAX),
+                    u16::try_from(row).unwrap_or(u16::MAX)
+                ),
+                SetForegroundColor(color(theme.border)),
+                Print("│"),
+                SetAttribute(Attribute::Reset)
+            )?;
+        }
+
+        queue!(
+            stdout,
+            MoveTo(u16::try_from(left).unwrap_or(u16::MAX), 0),
+            SetForegroundColor(color(theme.headings[0])),
+            SetAttribute(Attribute::Bold),
+            Print(truncate_to_width("Contents", inner)),
+            SetAttribute(Attribute::Reset)
+        )?;
+
+        if self.toc.entries.is_empty() {
+            queue!(
+                stdout,
+                MoveTo(u16::try_from(left).unwrap_or(u16::MAX), 1),
+                SetForegroundColor(color(theme.muted)),
+                Print(truncate_to_width("No headings", inner)),
+                SetAttribute(Attribute::Reset)
+            )?;
+            return Ok(());
+        }
+
+        let count = self.toc.entries.len().to_string();
+        let count_width = UnicodeWidthStr::width(count.as_str());
+        if count_width + 2 < inner {
+            queue!(
+                stdout,
+                MoveTo(
+                    u16::try_from(left + inner - count_width).unwrap_or(u16::MAX),
+                    0
+                ),
+                SetForegroundColor(color(theme.muted)),
+                Print(count),
+                SetAttribute(Attribute::Reset)
+            )?;
+        }
+
+        let (start, visible) = self.sidebar_view(content_height);
+        let current = self.current_heading_index();
+        for offset in 0..visible {
+            let index = start + offset;
+            let Some(entry) = self.toc.entries.get(index) else {
+                break;
+            };
+            let row = 1 + offset;
+            let indent = usize::from(entry.level.saturating_sub(1)) * 2;
+            let indent = indent.min(inner.saturating_sub(4));
+            let marker = if index == current { "▸ " } else { "  " };
+            let text = format!("{}{}{}", " ".repeat(indent), marker, entry.title);
+            let text = truncate_to_width(&text, inner);
+            let padding = inner.saturating_sub(UnicodeWidthStr::width(text.as_str()));
+            let selected = self.sidebar_focused && index == self.sidebar_index;
+
+            queue!(
+                stdout,
+                MoveTo(
+                    u16::try_from(left).unwrap_or(u16::MAX),
+                    u16::try_from(row).unwrap_or(u16::MAX)
+                )
+            )?;
+            if selected {
+                queue!(
+                    stdout,
+                    SetForegroundColor(color(theme.search_fg)),
+                    SetBackgroundColor(color(theme.link)),
+                    SetAttribute(Attribute::Bold)
+                )?;
+            } else if index == current {
+                queue!(
+                    stdout,
+                    SetForegroundColor(color(theme.link)),
+                    SetAttribute(Attribute::Bold)
+                )?;
+            } else {
+                queue!(stdout, SetForegroundColor(color(theme.body)))?;
+            }
+            queue!(
+                stdout,
+                Print(format!("{text}{}", " ".repeat(padding))),
+                SetAttribute(Attribute::Reset)
+            )?;
+        }
+        Ok(())
+    }
+
+    fn focus_sidebar(&mut self) {
+        if !self.sidebar_visible {
+            return;
+        }
+        self.sidebar_focused = true;
+        self.sidebar_index = self.current_heading_index();
+        self.status_message = None;
+    }
+
+    fn toggle_sidebar(&mut self) {
+        if self.screen_width < SIDEBAR_MIN_COLUMNS {
+            self.open_toc();
+            return;
+        }
+        self.sidebar_pref = !self.sidebar_pref;
+        self.sidebar_focused = false;
+        self.reflow(self.screen_width, self.screen_height);
+        if self.sidebar_visible {
+            self.focus_sidebar();
+        }
+    }
+
+    fn sidebar_move(&mut self, delta: isize) {
+        if self.toc.entries.is_empty() {
+            return;
+        }
+        let last = self.toc.entries.len().saturating_sub(1);
+        let next = (self.sidebar_index as isize + delta).clamp(0, last as isize);
+        self.sidebar_index = next as usize;
+    }
+
+    fn sidebar_accept(&mut self, content_height: usize) {
+        if let Some(entry) = self.toc.entries.get(self.sidebar_index).cloned() {
+            let target = self.scroll_target(entry.line, content_height, false);
+            self.record_jump(target);
+        }
+        self.sidebar_focused = false;
+    }
+
+    fn handle_sidebar_key(&mut self, key: KeyEvent, content_height: usize) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('d') => self.sidebar_move(5),
+                KeyCode::Char('u') => self.sidebar_move(-5),
+                KeyCode::Char('h') | KeyCode::Char('H') => self.sidebar_focused = false,
+                KeyCode::Char('l') | KeyCode::Char('L') => {}
+                _ => return false,
+            }
+            return true;
+        }
+
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => self.sidebar_move(1),
+            KeyCode::Char('k') | KeyCode::Up => self.sidebar_move(-1),
+            KeyCode::PageDown => self.sidebar_move(10),
+            KeyCode::PageUp => self.sidebar_move(-10),
+            KeyCode::Char('G') | KeyCode::End => {
+                self.sidebar_index = self.toc.entries.len().saturating_sub(1);
+            }
+            KeyCode::Home => self.sidebar_index = 0,
+            KeyCode::Char('g') => {
+                self.key_pending = Some(Pending::G);
+                self.pending_since = Instant::now();
+            }
+            KeyCode::Enter => self.sidebar_accept(content_height),
+            KeyCode::Char('t') => self.toggle_sidebar(),
+            KeyCode::Esc | KeyCode::Backspace => self.sidebar_focused = false,
+            KeyCode::Char('/') => {
+                self.sidebar_focused = false;
+                self.open_search(Direction::Forward, content_height);
+            }
+            KeyCode::Char('?') => {
+                self.sidebar_focused = false;
+                self.open_search(Direction::Backward, content_height);
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn paint_graphic(
@@ -1075,6 +1330,10 @@ impl<'a> App<'a> {
 
         if self.help {
             return " help  F1 / Esc close ".to_string();
+        }
+
+        if self.sidebar_focused {
+            return " contents  j/k move  Enter jump  Ctrl-h doc ".to_string();
         }
 
         let name = Path::new(&self.name)
@@ -1167,6 +1426,10 @@ impl<'a> App<'a> {
             }
         }
 
+        if self.sidebar_focused && self.handle_sidebar_key(key, content_height) {
+            return false;
+        }
+
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('d') => {
@@ -1187,6 +1450,14 @@ impl<'a> App<'a> {
                 KeyCode::Char('y') => self.scroll_view(-1, content_height),
                 KeyCode::Char('o') => self.jump_back(content_height),
                 KeyCode::Char('i') => self.jump_forward(content_height),
+                KeyCode::Char('h') | KeyCode::Char('H') => self.sidebar_focused = false,
+                KeyCode::Char('l') | KeyCode::Char('L') => {
+                    if self.sidebar_visible {
+                        self.focus_sidebar();
+                    } else {
+                        self.open_toc();
+                    }
+                }
                 _ => {}
             }
             return false;
@@ -1267,7 +1538,7 @@ impl<'a> App<'a> {
                 let target = self.next_paragraph_target(content_height);
                 self.record_jump(target);
             }
-            KeyCode::Char('t') => self.open_toc(),
+            KeyCode::Char('t') => self.toggle_sidebar(),
             KeyCode::Tab => self.cycle_link(Direction::Forward, content_height),
             KeyCode::BackTab => self.cycle_link(Direction::Backward, content_height),
             KeyCode::Enter | KeyCode::Char('o') => {
@@ -1342,7 +1613,11 @@ impl<'a> App<'a> {
         match (pending, key.code) {
             (Pending::Z, _) => true,
             (Pending::G, KeyCode::Char('g')) => {
-                self.record_jump(0);
+                if self.sidebar_focused {
+                    self.sidebar_index = 0;
+                } else {
+                    self.record_jump(0);
+                }
                 true
             }
             (Pending::G, KeyCode::Char('?')) => {
@@ -1381,17 +1656,41 @@ impl<'a> App<'a> {
 
     fn handle_mouse(&mut self, mouse: MouseEvent, rows: u16) -> bool {
         let content_height = usize::from(rows.saturating_sub(1)).max(1);
+        let over_sidebar = self.sidebar_visible && usize::from(mouse.column) >= self.sidebar_left;
 
         match mouse.kind {
             MouseEventKind::ScrollDown => {
-                self.scroll_view(1, content_height);
+                if over_sidebar {
+                    self.sidebar_focused = true;
+                    self.sidebar_move(3);
+                } else {
+                    self.scroll_view(1, content_height);
+                }
                 true
             }
             MouseEventKind::ScrollUp => {
-                self.scroll_view(-1, content_height);
+                if over_sidebar {
+                    self.sidebar_focused = true;
+                    self.sidebar_move(-3);
+                } else {
+                    self.scroll_view(-1, content_height);
+                }
                 true
             }
             MouseEventKind::Down(MouseButton::Left) if mouse.row < rows.saturating_sub(1) => {
+                if over_sidebar {
+                    let (start, visible) = self.sidebar_view(content_height);
+                    let row = usize::from(mouse.row);
+                    if row >= 1 {
+                        let index = start + (row - 1);
+                        if index < start + visible && index < self.toc.entries.len() {
+                            self.sidebar_index = index;
+                            self.sidebar_accept(content_height);
+                        }
+                    }
+                    return true;
+                }
+
                 let target = self
                     .scroll
                     .saturating_add(usize::from(mouse.row))
@@ -1408,6 +1707,49 @@ impl<'a> App<'a> {
             }
             _ => false,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SidebarGeometry {
+    visible: bool,
+    article_width: usize,
+    article_left: usize,
+    sidebar_left: usize,
+}
+
+fn sidebar_geometry(columns: u16, width_cap: u16, prefer_sidebar: bool) -> SidebarGeometry {
+    let columns = usize::from(columns.max(1));
+    let visible = prefer_sidebar && columns >= usize::from(SIDEBAR_MIN_COLUMNS);
+
+    if !visible {
+        let available = columns.saturating_sub(2).max(10);
+        let width = available.min(usize::from(width_cap)).max(10);
+        return SidebarGeometry {
+            visible,
+            article_width: width,
+            article_left: columns.saturating_sub(width) / 2,
+            sidebar_left: 0,
+        };
+    }
+
+    let sidebar_left = columns.saturating_sub(SIDEBAR_WIDTH);
+    let article_area = sidebar_left.saturating_sub(1).max(10);
+    let available = article_area.saturating_sub(2).max(10);
+    let width = available.min(usize::from(width_cap)).max(10);
+    SidebarGeometry {
+        visible,
+        article_width: width,
+        article_left: article_area.saturating_sub(width) / 2,
+        sidebar_left,
+    }
+}
+
+fn color(rgb: Rgb) -> Color {
+    Color::Rgb {
+        r: rgb.r,
+        g: rgb.g,
+        b: rgb.b,
     }
 }
 
@@ -1634,7 +1976,8 @@ const HELP_LINES: &[&str] = &[
     "Tab / Shift-Tab  cycle links",
     "Enter / o / gx   open link",
     "Ctrl-o / Ctrl-i  jump back / forward",
-    "t                table of contents",
+    "Ctrl-l / Ctrl-h  sidebar / document",
+    "t                contents sidebar / TOC",
     "r                reload file",
     "F1 / g?          help",
     "q / Ctrl-C       quit",
@@ -1786,8 +2129,9 @@ fn truncate_to_width(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Direction, Highlight, Match, apply_highlights, build_matcher, choose_match,
-        compute_matches, crop_rect, open_url, step_index, viewport_image_rows,
+        Direction, Highlight, Match, SIDEBAR_MIN_COLUMNS, SIDEBAR_WIDTH, apply_highlights,
+        build_matcher, choose_match, compute_matches, crop_rect, open_url, sidebar_geometry,
+        step_index, viewport_image_rows,
     };
     use crate::{
         image::ImageAsset,
@@ -1888,6 +2232,29 @@ mod tests {
         assert_eq!(highlighted.spans[1].text, "b");
         assert!(highlighted.spans[1].style.bold);
         assert_eq!(highlighted.spans[2].text, "c");
+    }
+
+    #[test]
+    fn sidebar_hides_below_the_threshold() {
+        let geometry = sidebar_geometry(80, 100, true);
+        assert!(!geometry.visible);
+        assert_eq!(geometry.sidebar_left, 0);
+        assert_eq!(geometry.article_width, 78);
+    }
+
+    #[test]
+    fn sidebar_reserves_the_right_column() {
+        let geometry = sidebar_geometry(120, 100, true);
+        assert!(geometry.visible);
+        assert_eq!(geometry.sidebar_left, 120 - SIDEBAR_WIDTH);
+        assert_eq!(geometry.article_left, 1);
+        assert_eq!(geometry.article_width, 89);
+    }
+
+    #[test]
+    fn preference_can_hide_a_wide_sidebar() {
+        let geometry = sidebar_geometry(SIDEBAR_MIN_COLUMNS, 100, false);
+        assert!(!geometry.visible);
     }
 
     #[test]
