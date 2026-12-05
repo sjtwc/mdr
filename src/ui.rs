@@ -15,8 +15,8 @@ use anyhow::{Context, Result};
 use crossterm::{
     cursor::MoveTo,
     event::{
-        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
-        MouseEventKind,
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     },
     queue,
     style::{Attribute, Color, Print, SetAttribute, SetBackgroundColor, SetForegroundColor},
@@ -195,6 +195,7 @@ struct App<'a> {
     registry: Registry,
     text_sizing: bool,
     help: bool,
+    select_mode: bool,
 }
 
 impl<'a> App<'a> {
@@ -257,6 +258,7 @@ impl<'a> App<'a> {
             registry: Registry::new(),
             text_sizing: options.text_sizing,
             help: false,
+            select_mode: false,
         };
         app.apply_prepared(prepared);
         if options.watch {
@@ -501,6 +503,26 @@ impl<'a> App<'a> {
         match self.mode {
             ViewMode::Rendered => self.enter_source(),
             ViewMode::Source => self.leave_source(),
+        }
+    }
+
+    fn enter_select(&mut self) {
+        self.select_mode = true;
+        self.status_message = None;
+        let _ = crossterm::execute!(io::stdout(), DisableMouseCapture);
+    }
+
+    fn leave_select(&mut self) {
+        self.select_mode = false;
+        self.status_message = None;
+        let _ = crossterm::execute!(io::stdout(), EnableMouseCapture);
+    }
+
+    fn toggle_select(&mut self) {
+        if self.select_mode {
+            self.leave_select();
+        } else {
+            self.enter_select();
         }
     }
 
@@ -1423,6 +1445,10 @@ impl<'a> App<'a> {
             return " help  F1 / Esc close ".to_string();
         }
 
+        if self.select_mode {
+            return " select  drag to copy  Esc return ".to_string();
+        }
+
         if self.sidebar_focused {
             return " contents  j/k move  Enter jump  Ctrl-h doc ".to_string();
         }
@@ -1492,6 +1518,11 @@ impl<'a> App<'a> {
 
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return true;
+        }
+
+        if self.select_mode && matches!(key.code, KeyCode::Esc | KeyCode::Char('v')) {
+            self.leave_select();
+            return false;
         }
 
         if self.search.active {
@@ -1566,6 +1597,7 @@ impl<'a> App<'a> {
             KeyCode::Char('q') => return true,
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('s') => self.toggle_source(),
+            KeyCode::Char('v') => self.toggle_select(),
             KeyCode::Esc => {
                 if self.search.highlight || !self.search.matches.is_empty() {
                     self.clear_search();
@@ -2077,6 +2109,7 @@ const HELP_LINES: &[&str] = &[
     "Ctrl-l / Ctrl-h  sidebar / document",
     "t                contents sidebar / TOC",
     "s                source / rendered",
+    "v                select / copy mode",
     "r                reload file",
     "F1 / g?          help",
     "q / Ctrl-C       quit",

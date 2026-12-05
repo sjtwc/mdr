@@ -1606,3 +1606,51 @@ fn source_mode_reloads_raw_text() {
     let text = session.quit();
     assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
 }
+
+#[test]
+fn select_mode_releases_and_restores_the_mouse() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("select.md");
+    fs::write(&document_path, "# Alpha\n\nBody text.\n").expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("Alpha", Duration::from_secs(5)),
+        "document did not render"
+    );
+
+    let before = session.len();
+    session.send(b"v");
+    assert!(
+        session.wait_for_status("drag to copy", Duration::from_secs(3)),
+        "select mode did not show its hint: {:?}",
+        session.last_status()
+    );
+    let text = session.text();
+    assert!(
+        text[before.min(text.len())..].contains("\x1b[?1000l"),
+        "select mode did not release mouse capture"
+    );
+
+    let before = session.len();
+    session.send(b"\x1b");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut restored = false;
+    while Instant::now() < deadline {
+        if !session.last_status().contains("drag to copy") {
+            restored = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(restored, "Esc did not leave select mode");
+    let text = session.text();
+    assert!(
+        text[before.min(text.len())..].contains("\x1b[?1000h"),
+        "select mode did not re-enable mouse capture"
+    );
+
+    thread::sleep(Duration::from_millis(250));
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}

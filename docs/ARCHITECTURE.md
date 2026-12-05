@@ -125,7 +125,7 @@ restore cursor-relative motions.
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
 | `image` | local/remote resolution, decode, SVG, Mermaid, cache, PNG encoding |
-| `ui` | event loop, focus, Nvim keymap, search, TOC, sidebar, source view, links, reload, graphics placement, cleanup |
+| `ui` | event loop, focus, Nvim keymap, search, TOC, sidebar, source/select modes, links, reload, graphics placement, cleanup |
 | `watch` | poll-based file fingerprints and reload debounce |
 | `headless` (planned) | plain text and captions |
 
@@ -239,6 +239,14 @@ the sidebar and clears link state. Search runs over the raw lines, while TOC and
 link navigation are unavailable. Reloading or resizing updates the source lines
 and preserves the visible source anchor.
 
+## Select mode
+
+`v` disables mouse capture so the terminal's native drag-selection and copy
+shortcuts work on the rendered or source view. The status bar shows a hint,
+keyboard scrolling still works, and `Esc` or `v` re-enables mouse capture.
+Selection covers the visible rows because the TUI owns the alternate screen; the
+app does not implement its own clipboard buffer.
+
 ## Watch and reload
 
 Local files reload in place when the document or a referenced local image changes.
@@ -283,9 +291,9 @@ unit-tested. Remote fetching is tested against a local HTTP server, including
 content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
 ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
 startup, piped stdin, help, search, TOC, sidebar focus/jump/resize, source
-toggling/search/scroll, navigation, resize anchoring, Mermaid rendering, graphics
-transmission/cleanup, SIGINT/SIGTERM restoration, and live reload use PTY tests.
-The graphics tests force `MDR_GRAPHICS=1` and check transmit, place, delete, and
-that scrolling does not retransmit. CLI tests cover missing paths, invalid
+toggling/search/scroll, select-mode mouse capture, navigation, resize anchoring,
+Mermaid rendering, graphics transmission/cleanup, SIGINT/SIGTERM restoration, and
+live reload use PTY tests. The graphics tests force `MDR_GRAPHICS=1` and check
+transmit, place, delete, and that scrolling does not retransmit. CLI tests cover missing paths, invalid
 configuration, broken pipes, and empty input. Real Kitty/Ghostty rendering remains
 a manual matrix.
