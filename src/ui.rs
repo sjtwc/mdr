@@ -52,6 +52,12 @@ enum Direction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewMode {
+    Rendered,
+    Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Match {
     line: usize,
     start: usize,
@@ -110,6 +116,7 @@ struct Highlight {
 /// Inputs needed to open the reader and, when the document is a file, reload it.
 pub struct ReaderOptions {
     pub name: String,
+    pub text: String,
     pub path: Option<PathBuf>,
     pub base_dir: Option<PathBuf>,
     pub width_cap: u16,
@@ -139,6 +146,10 @@ pub fn run_tui(
 
 struct App<'a> {
     document: Document,
+    mode: ViewMode,
+    text: String,
+    source_scroll: usize,
+    render_scroll: usize,
     images: ImageMap,
     image_by_id: HashMap<u32, Arc<ImageAsset>>,
     pending: HashSet<String>,
@@ -197,6 +208,10 @@ impl<'a> App<'a> {
     ) -> Self {
         let mut app = Self {
             document,
+            mode: ViewMode::Rendered,
+            text: options.text,
+            source_scroll: 0,
+            render_scroll: 0,
             images: ImageMap::new(),
             image_by_id: HashMap::new(),
             pending: HashSet::new(),
@@ -340,6 +355,7 @@ impl<'a> App<'a> {
         }
 
         self.document = document;
+        self.text = text;
         self.apply_prepared(prepared);
         self.reflow(self.screen_width, self.screen_height);
         self.retarget_watch();
@@ -417,7 +433,78 @@ impl<'a> App<'a> {
     }
 
     fn reflow(&mut self, columns: u16, rows: u16) {
+        if self.mode == ViewMode::Source {
+            self.reflow_source(columns, rows);
+            return;
+        }
         let scroll_anchor = self.visible_anchor();
+        self.reflow_with_anchor(columns, rows, scroll_anchor);
+    }
+
+    fn reflow_source(&mut self, columns: u16, rows: u16) {
+        let scroll_anchor = self.visible_anchor();
+        self.screen_width = columns.max(1);
+        self.screen_height = rows.max(1);
+        let geometry = sidebar_geometry(self.screen_width, self.width_cap, false);
+        self.sidebar_visible = false;
+        self.sidebar_focused = false;
+        self.sidebar_left = geometry.sidebar_left;
+        self.article_left = geometry.article_left;
+        self.article_width = geometry.article_width;
+        self.build_source_lines();
+        if let Some(anchor) = scroll_anchor {
+            if let Some(index) = self.find_line(&anchor) {
+                self.scroll = index;
+            }
+        }
+        let content_height = usize::from(rows.saturating_sub(1)).max(1);
+        self.scroll = self.scroll.min(self.max_scroll(content_height));
+        self.refresh_search();
+        self.jump_back.clear();
+        self.jump_forward.clear();
+    }
+
+    fn build_source_lines(&mut self) {
+        self.lines = layout::source_lines(&self.text, self.article_width, self.theme);
+    }
+
+    fn enter_source(&mut self) {
+        self.render_scroll = self.scroll;
+        self.mode = ViewMode::Source;
+        self.sidebar_focused = false;
+        self.sidebar_visible = false;
+        self.toc.open = false;
+        self.help = false;
+        self.selected_link = None;
+        self.links.clear();
+        self.clear_search();
+        self.jump_back.clear();
+        self.jump_forward.clear();
+        self.build_source_lines();
+        let content_height = usize::from(self.screen_height.saturating_sub(1)).max(1);
+        self.scroll = self.source_scroll.min(self.max_scroll(content_height));
+        self.status_message = None;
+    }
+
+    fn leave_source(&mut self) {
+        self.source_scroll = self.scroll;
+        self.mode = ViewMode::Rendered;
+        self.clear_search();
+        self.selected_link = None;
+        self.reflow_with_anchor(self.screen_width, self.screen_height, None);
+        let content_height = usize::from(self.screen_height.saturating_sub(1)).max(1);
+        self.scroll = self.render_scroll.min(self.max_scroll(content_height));
+        self.status_message = None;
+    }
+
+    fn toggle_source(&mut self) {
+        match self.mode {
+            ViewMode::Rendered => self.enter_source(),
+            ViewMode::Source => self.leave_source(),
+        }
+    }
+
+    fn reflow_with_anchor(&mut self, columns: u16, rows: u16, scroll_anchor: Option<String>) {
         let (cell_width, cell_height) = cell_metrics();
         self.cell_width = cell_width;
         self.cell_height = cell_height;
@@ -1186,7 +1273,7 @@ impl<'a> App<'a> {
     }
 
     fn focus_sidebar(&mut self) {
-        if !self.sidebar_visible {
+        if self.mode != ViewMode::Rendered || !self.sidebar_visible {
             return;
         }
         self.sidebar_focused = true;
@@ -1195,6 +1282,10 @@ impl<'a> App<'a> {
     }
 
     fn toggle_sidebar(&mut self) {
+        if self.mode == ViewMode::Source {
+            self.status_message = Some("outline unavailable in source mode".to_string());
+            return;
+        }
         if self.screen_width < SIDEBAR_MIN_COLUMNS {
             self.open_toc();
             return;
@@ -1385,6 +1476,9 @@ impl<'a> App<'a> {
         if self.images_enabled && !self.graphics {
             status.push_str("images: text only  ");
         }
+        if self.mode == ViewMode::Source {
+            status.push_str("source  s rendered  ");
+        }
         status.push_str("F1 help ");
         status
     }
@@ -1452,7 +1546,10 @@ impl<'a> App<'a> {
                 KeyCode::Char('i') => self.jump_forward(content_height),
                 KeyCode::Char('h') | KeyCode::Char('H') => self.sidebar_focused = false,
                 KeyCode::Char('l') | KeyCode::Char('L') => {
-                    if self.sidebar_visible {
+                    if self.mode == ViewMode::Source {
+                        self.status_message =
+                            Some("outline unavailable in source mode".to_string());
+                    } else if self.sidebar_visible {
                         self.focus_sidebar();
                     } else {
                         self.open_toc();
@@ -1468,6 +1565,7 @@ impl<'a> App<'a> {
         match key.code {
             KeyCode::Char('q') => return true,
             KeyCode::Char('r') => self.reload(),
+            KeyCode::Char('s') => self.toggle_source(),
             KeyCode::Esc => {
                 if self.search.highlight || !self.search.matches.is_empty() {
                     self.clear_search();
@@ -1978,6 +2076,7 @@ const HELP_LINES: &[&str] = &[
     "Ctrl-o / Ctrl-i  jump back / forward",
     "Ctrl-l / Ctrl-h  sidebar / document",
     "t                contents sidebar / TOC",
+    "s                source / rendered",
     "r                reload file",
     "F1 / g?          help",
     "q / Ctrl-C       quit",
