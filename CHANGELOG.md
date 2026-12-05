@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `s` toggles a plain, soft-wrapped source view with its own scroll position and
   raw-Markdown search. Source mode hides the sidebar and link navigation, and
   reloads/resizes preserve its visible anchor.
+- `v` enters select mode, releasing mouse capture so terminal drag-select and copy
+  work on rendered or source text. `Esc` or `v` restores mouse capture.
 - File and local-image changes reload in place with a 400 ms poll and 250 ms
   debounce, preserving the visible scroll anchor.
 - `r` forces a reload; `--no-watch` and `watch = false` disable automatic watching.

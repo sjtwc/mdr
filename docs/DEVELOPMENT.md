@@ -56,7 +56,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 - `src/image/` — local/remote image resolution, decode, SVG rasterization,
   Mermaid rendering, prescale, disk cache, and background fetching.
 - `src/ui.rs` — focus line, Nvim keymap, search, TOC, contents sidebar, source
-  view, links, reload, graphics placement, cleanup.
+  view, select mode, links, reload, graphics placement, cleanup.
 - `src/watch.rs` — poll-based file fingerprints and reload debounce.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
 
@@ -68,7 +68,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
   layouts.
 - PTY tests use `portable-pty` and live in `tests/pty.rs`; they cover scrolling,
   resize anchoring, signals, live reload, sidebar focus/jumps, source mode,
-  graphics, search, and Mermaid.
+  select-mode mouse capture, graphics, search, and Mermaid.
 - Real Kitty rendering is a manual check; CI has no terminal emulator.
 
 Before touching the renderer or Kitty transport, read the invariants in

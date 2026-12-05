@@ -44,6 +44,8 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
   the modal TOC.
 - `s` toggles a plain, soft-wrapped source view with its own scroll position and
   search over the raw Markdown.
+- `v` enters select mode: mouse capture is released so terminal drag-select and
+  copy work on rendered or source text; `Esc` returns.
 
 ## Planned features
 
@@ -122,6 +124,7 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 | `Ctrl-o` / `Ctrl-i` | Jump back / forward |
 | `Ctrl-l` / `Ctrl-h` | Focus the sidebar / document |
 | `s` | Toggle source / rendered view |
+| `v` | Select / copy mode |
 | `r` | Reload the file |
 | `F1` / `g?` | Help |
 | `q` / `Ctrl-C` | Quit |
@@ -129,7 +132,8 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 Mouse wheel scrolls the document, or the sidebar when the pointer is over it;
 clicking a link opens it and clicking a heading in the sidebar jumps there. Read
 mode is scroll-only and has no cursor or focus-line highlight; the sidebar has its
-own selection only while focused.
+own selection only while focused. In select mode the terminal handles drag-select
+and copy; keyboard scrolling still works.
 
 ## Development
 
