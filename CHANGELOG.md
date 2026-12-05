@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.10](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.9...v0.1.0-alpha.10) - 2026-12-05
+
+### Other
+
+- parallelize code highlighting and harden coverage ([#40](https://github.com/sjtwc/mdr/pull/40))
+- point install instructions at 0.1.0-alpha.9 ([#38](https://github.com/sjtwc/mdr/pull/38))
+
 ### Added
 
 - `just bench` / `cargo bench --bench render` measures parse, layout, and paint for
