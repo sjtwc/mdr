@@ -92,22 +92,25 @@ it falls back to stream mode.
 
 ## Reader UX
 
-The TUI keeps an internal focus line independent of the viewport. `j`/`k`,
-`Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `gg`/`G`, `H`/`M`/`L`, `zt`/`zz`/`zb`,
-`{`/`}`, and `]h`/`[h` move focus and scroll it into view. The focus line has no
-document cursor or highlight; only the viewport and status indicator move.
-Multi-key commands (`gg`, `zt`, `]h`, `gx`) use a short pending-key timeout with a
-status hint.
+Read mode is scroll-only. `scroll` is the top visible line; there is no cursor or
+focus-line highlight. `j`/`k` and `Ctrl-e`/`Ctrl-y` scroll one line,
+`Ctrl-d`/`Ctrl-u` scroll half a page, `Ctrl-f`/`Ctrl-b` and the page keys scroll a
+page, `gg`/`G` jump to the document top/bottom, and `H`/`M`/`L` jump to the
+document top/middle/bottom. `{`/`}` scroll by paragraph and `]h`/`[h` by heading.
+Multi-key commands (`gg`, `g?`, `gx`, `]h`, `[h`) use a short pending-key timeout
+with a status hint.
 
 `/` and `?` open an incremental search prompt. Matching is smartcase, matches are
 highlighted at character boundaries, and `n`/`N` follow the original direction with
-wrap-around. `Esc` cancels a prompt and restores the prior focus; `Esc` in normal
-mode clears highlights.
+wrap-around, scrolling to each match. `Esc` cancels a prompt and restores the prior
+scroll position; `Esc` in normal mode clears highlights.
 
-`t` opens a TOC built from rendered headings. `Tab`/`Shift-Tab` cycle link spans,
-`Enter`/`o`/`gx` open the focused link, and `Ctrl-o`/`Ctrl-i` traverse a jump list
-populated by search, TOC, heading, and mouse jumps. `F1` or `g?` opens help; the
-full-screen clear is avoided so graphics survive redraws.
+`t` opens a TOC built from rendered headings. `Tab`/`Shift-Tab` cycle link spans and
+scroll to them, `Enter`/`o`/`gx` open the selected link or the first link on the top
+visible line, and `Ctrl-o`/`Ctrl-i` traverse a jump list populated by search, TOC,
+heading, and mouse jumps. `F1` or `g?` opens help; the full-screen clear is avoided
+so graphics survive redraws. A future View/Select mode can add a column cursor and
+restore cursor-relative motions.
 
 ## Modules
 
@@ -207,6 +210,6 @@ highlight splitting, and focus motions are unit-tested. Remote fetching is teste
 against a local HTTP server, including content-type, size, SSRF, and disk-cache
 behavior; a real HTTPS JPEG test is ignored by default and run manually. Rendered
 output uses `insta` snapshots. TUI startup, piped stdin, help, search, TOC,
-navigation, graphics transmission/cleanup, and resize behavior use PTY tests; the
-graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and delete
-sequences. Real Kitty/Ghostty rendering remains a manual matrix.
+scroll navigation, graphics transmission/cleanup, and resize behavior use PTY
+tests; the graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and
+delete sequences. Real Kitty/Ghostty rendering remains a manual matrix.

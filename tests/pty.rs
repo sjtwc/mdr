@@ -350,7 +350,7 @@ Final paragraph.
     writer.write_all(b"\x1bOP").expect("F1");
     writer.flush().expect("flush F1");
     assert!(
-        wait_for("reader help", Instant::now() + Duration::from_secs(3)),
+        wait_for("read mode help", Instant::now() + Duration::from_secs(3)),
         "F1 did not open help"
     );
     writer.write_all(b"\x1bOP").expect("close F1");
@@ -383,9 +383,9 @@ Final paragraph.
         b"\x15".as_slice(),
         b"]h".as_slice(),
         b"[h".as_slice(),
-        b"zz".as_slice(),
-        b"zt".as_slice(),
-        b"zb".as_slice(),
+        b"H".as_slice(),
+        b"M".as_slice(),
+        b"L".as_slice(),
     ] {
         writer.write_all(keys).expect("send navigation keys");
         writer.flush().expect("flush navigation keys");
@@ -417,10 +417,14 @@ Final paragraph.
 }
 
 #[test]
-fn k_moves_focus_back_across_blank_lines() {
+fn j_k_scroll_the_viewport() {
     let dir = tempdir().expect("temp dir");
-    let document_path = dir.path().join("focus.md");
-    fs::write(&document_path, "# Header\n\none\n\ntwo\n\nthree\n").expect("write document");
+    let document_path = dir.path().join("scroll.md");
+    let mut document = String::from("# Header\n\n");
+    for index in 0..60 {
+        document.push_str(&format!("line {index}\n\n"));
+    }
+    fs::write(&document_path, document).expect("write document");
 
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -485,32 +489,49 @@ fn k_moves_focus_back_across_blank_lines() {
     };
 
     assert!(
-        wait_for_status("1:7", Instant::now() + Duration::from_secs(5)),
-        "initial focus was not line 1: {:?}",
+        wait_for_status(" 1:", Instant::now() + Duration::from_secs(5)),
+        "initial scroll position was not line 1: {:?}",
         last_status()
     );
 
     writer.write_all(b"j").expect("j");
     writer.flush().expect("flush j");
     assert!(
-        wait_for_status("3:7", Instant::now() + Duration::from_secs(3)),
-        "j did not move to line 3: {:?}",
+        wait_for_status(" 2:", Instant::now() + Duration::from_secs(3)),
+        "j did not scroll to line 2: {:?}",
         last_status()
     );
 
     writer.write_all(b"j").expect("j");
     writer.flush().expect("flush j");
     assert!(
-        wait_for_status("5:7", Instant::now() + Duration::from_secs(3)),
-        "j did not move to line 5: {:?}",
+        wait_for_status(" 3:", Instant::now() + Duration::from_secs(3)),
+        "j did not scroll to line 3: {:?}",
         last_status()
     );
 
     writer.write_all(b"k").expect("k");
     writer.flush().expect("flush k");
     assert!(
-        wait_for_status("3:7", Instant::now() + Duration::from_secs(3)),
-        "k did not move back to line 3: {:?}",
+        wait_for_status(" 2:", Instant::now() + Duration::from_secs(3)),
+        "k did not scroll back to line 2: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"k").expect("k");
+    writer.flush().expect("flush k");
+    assert!(
+        wait_for_status(" 1:", Instant::now() + Duration::from_secs(3)),
+        "k did not scroll back to line 1: {:?}",
+        last_status()
+    );
+
+    writer.write_all(b"k").expect("k at top");
+    writer.flush().expect("flush k at top");
+    thread::sleep(Duration::from_millis(150));
+    assert!(
+        last_status().contains(" 1:"),
+        "k at the top moved past the first line: {:?}",
         last_status()
     );
 
@@ -536,7 +557,6 @@ fn k_moves_focus_back_across_blank_lines() {
     assert!(exited, "reader did not exit after q");
     assert!(!text.contains('▌'), "focus gutter marker should be hidden");
 }
-
 #[test]
 fn ghostty_uses_styled_heading_fallback() {
     let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Read mode is now scroll-only: `j`/`k` and the other navigation keys move the
+  viewport instead of a hidden focus line. `H`/`M`/`L` jump to the document
+  top/middle/bottom, and `zt`/`zz`/`zb` were removed until a future View/Select
+  mode introduces a cursor.
+- Search, TOC, heading, and link jumps now store scroll positions. `gx` opens the
+  selected link or the first link on the top visible line.
+
 ## [0.1.0-alpha.8](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.7...v0.1.0-alpha.8) - 2026-12-04
 
 ### Other
