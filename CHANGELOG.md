@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/sjtwc/mdr/compare/v0.1.0...v0.1.1) - 2026-12-05
+
+### Added
+
+- add a native select and copy mode ([#48](https://github.com/sjtwc/mdr/pull/48))
+- add a plain source view toggle ([#47](https://github.com/sjtwc/mdr/pull/47))
+- add a right-hand contents sidebar ([#46](https://github.com/sjtwc/mdr/pull/46))
+- reload files on change with anchored scroll ([#44](https://github.com/sjtwc/mdr/pull/44))
+
 ### Added
 
 - A right-hand contents sidebar appears on terminals at least 100 columns wide.
