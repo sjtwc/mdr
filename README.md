@@ -6,10 +6,10 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M6 hardening.** The CLI, document IR, layout, themes, syntax
-> highlighting, scroll-only reader mode, search, TOC, link handling, local/remote
-> graphics, SVG, and Mermaid diagrams are in place. Code layout highlights in
-> parallel and a `just bench` harness tracks the startup budget. Watch is upcoming.
+> **Status: 0.1.0.** The CLI, document IR, layout, themes, syntax highlighting,
+> scroll-only reader mode, search, TOC, link handling, local/remote graphics, SVG,
+> and Mermaid diagrams are in place. Code layout highlights in parallel and a
+> `just bench` harness tracks the startup budget. Watch is upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -46,20 +46,22 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 
 ## Install
 
-The first alpha is published:
+Install the latest stable release:
 
 ```bash
-cargo install mdr-cli --version 0.1.0-alpha.10
+cargo install mdr-cli
 ```
 
 Or use the release installer:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/sjtwc/mdr/releases/download/v0.1.0-alpha.10/mdr-cli-installer.sh | sh
+  https://github.com/sjtwc/mdr/releases/latest/download/mdr-cli-installer.sh | sh
 ```
 
-The crate is `mdr-cli`; the installed binary is `mdr`.
+The crate is `mdr-cli`; the installed binary is `mdr`. Prereleases are only
+installed when requested explicitly, for example
+`cargo install mdr-cli --version 0.1.0-alpha.10`.
 
 ## Usage
 
