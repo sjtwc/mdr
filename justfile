@@ -37,5 +37,8 @@ run *args:
 build:
     cargo build --release --bin mdr
 
+bench:
+    cargo bench --bench render
+
 clean:
     cargo clean

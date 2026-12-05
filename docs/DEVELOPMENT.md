@@ -34,6 +34,7 @@ just deny            # cargo-deny
 just lint-actions    # actionlint for GitHub workflows
 just run -- --help   # run the binary
 just build           # release binary at target/release/mdr
+just bench           # parse/layout/paint timings for a ~200 KB document
 just doctor          # verify required tools are installed
 ```
 
@@ -48,7 +49,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 - `src/source.rs` — file/stdin input and mode selection.
 - `src/doc/` — document IR and comrak AST normalization.
 - `src/layout/` — wrapping, headings, lists, quotes, callouts, tables, code
-  boxes, and syntect highlighting.
+  boxes, and parallel syntect highlighting.
 - `src/render/` — ANSI, OSC 8, OSC 66, and plain/styled stream painting.
 - `src/theme.rs` — dark/light palettes and automatic detection.
 - `src/kitty/` — pure graphics encoder, environment probing, session registry.
@@ -74,6 +75,26 @@ Before touching the renderer or Kitty transport, read the invariants in
 2. Keep protocol encoding pure and unit-tested.
 3. Restore terminal state on every exit path.
 4. Do not use `panic = "abort"`.
+
+## Benchmarks
+
+`just bench` builds the optimized bench profile and runs
+`benches/render.rs`. It generates a ~200 KB Markdown document and reports parse,
+layout, and paint time for styled and plain output. Caches are warmed first, so
+the numbers reflect steady-state layout rather than process startup.
+
+For the v1 target, measure first paint through a PTY against the release binary:
+
+```bash
+just build
+# run target/release/mdr on a ~200 KB document in a PTY and time until the
+# alternate screen contains the first heading
+```
+
+The current synthetic worst case (766 code blocks) paints in roughly 50 ms on an
+Apple-silicon laptop after the parallel-highlighting change; keep it under the
+80 ms budget. `tests/pty.rs` also asserts that scrolling never retransmits an
+image and that resize keeps the visible anchor.
 
 ## Logging
 

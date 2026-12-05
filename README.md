@@ -6,10 +6,10 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M3 reader UX + M4 remote assets + M5 Mermaid.** The CLI, document IR,
-> layout, themes, syntax highlighting, scroll-only reader mode, search, TOC, link
-> handling, local/remote graphics, SVG, and Mermaid diagrams are in place. Watch is
-> upcoming.
+> **Status: M6 hardening.** The CLI, document IR, layout, themes, syntax
+> highlighting, scroll-only reader mode, search, TOC, link handling, local/remote
+> graphics, SVG, and Mermaid diagrams are in place. Code layout highlights in
+> parallel and a `just bench` harness tracks the startup budget. Watch is upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images

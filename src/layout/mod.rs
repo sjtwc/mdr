@@ -2,7 +2,10 @@
 
 mod highlight;
 
-use std::{collections::HashSet, mem};
+use std::{
+    collections::{HashMap, HashSet},
+    mem, thread,
+};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -166,6 +169,7 @@ pub struct LayoutOptions<'a> {
 #[must_use]
 pub fn layout(document: &Document, options: &LayoutOptions<'_>) -> RenderDoc {
     let mut layout = Layout::new(options);
+    layout.prehighlighted = highlight_code_blocks(&document.blocks, options);
     layout.blocks(&document.blocks, 0);
     while layout.out.last().is_some_and(Line::is_blank) {
         layout.out.pop();
@@ -173,11 +177,108 @@ pub fn layout(document: &Document, options: &LayoutOptions<'_>) -> RenderDoc {
     RenderDoc { lines: layout.out }
 }
 
+/// Small documents are cheaper to highlight inline than to spread across threads.
+const PARALLEL_MIN_BLOCKS: usize = 8;
+
+/// Highlight code on all cores when a document has many fenced blocks.
+///
+/// Syntax highlighting dominates layout time on code-heavy documents. Blocks
+/// are independent, so a scoped thread pool keeps first paint inside the
+/// startup budget; small documents stay on the single-threaded path.
+fn highlight_code_blocks(
+    blocks: &[Block],
+    options: &LayoutOptions<'_>,
+) -> HashMap<usize, Vec<Line>> {
+    let mut jobs = Vec::new();
+    collect_code_jobs(blocks, &mut jobs);
+    if jobs.len() < PARALLEL_MIN_BLOCKS {
+        return HashMap::new();
+    }
+
+    let workers = thread::available_parallelism()
+        .map(|workers| workers.get())
+        .unwrap_or(1)
+        .min(jobs.len());
+    if workers < 2 {
+        return HashMap::new();
+    }
+
+    highlight_jobs(&jobs, options, workers)
+}
+
+fn highlight_jobs(
+    jobs: &[(usize, Option<&str>, &str)],
+    options: &LayoutOptions<'_>,
+    workers: usize,
+) -> HashMap<usize, Vec<Line>> {
+    let workers = workers.min(jobs.len()).max(1);
+    let highlighter = Highlighter::new(options.theme);
+    let width = options.width.max(10);
+
+    if workers == 1 {
+        return jobs
+            .iter()
+            .map(|(key, language, code)| {
+                (
+                    *key,
+                    code_lines(&highlighter, options.theme, width, *language, code),
+                )
+            })
+            .collect();
+    }
+
+    let chunk_size = jobs.len().div_ceil(workers);
+    let highlighted: Vec<(usize, Vec<Line>)> = thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in jobs.chunks(chunk_size) {
+            let highlighter = &highlighter;
+            let theme = options.theme;
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|(key, language, code)| {
+                        (*key, code_lines(highlighter, theme, width, *language, code))
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+
+    highlighted.into_iter().collect()
+}
+
+fn collect_code_jobs<'a>(blocks: &'a [Block], out: &mut Vec<(usize, Option<&'a str>, &'a str)>) {
+    for block in blocks {
+        match block {
+            Block::Code { language, code } => out.push((
+                block as *const Block as usize,
+                language.as_deref(),
+                code.as_str(),
+            )),
+            Block::Quote { blocks } | Block::Callout { blocks, .. } => {
+                collect_code_jobs(blocks, out);
+            }
+            Block::FootnoteDefinition { blocks, .. } => collect_code_jobs(blocks, out),
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_code_jobs(&item.blocks, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 struct Layout<'a> {
     options: &'a LayoutOptions<'a>,
     width: usize,
     out: Vec<Line>,
     highlighter: Highlighter,
+    prehighlighted: HashMap<usize, Vec<Line>>,
     next_placement: u32,
 }
 
@@ -188,6 +289,7 @@ impl<'a> Layout<'a> {
             width: options.width.max(10),
             out: Vec::new(),
             highlighter: Highlighter::new(options.theme),
+            prehighlighted: HashMap::new(),
             next_placement: 1,
         }
     }
@@ -239,7 +341,13 @@ impl<'a> Layout<'a> {
                 self.callout(*kind, title, blocks, depth);
             }
             Block::Code { language, code } => {
-                self.code_block(language.as_deref(), code);
+                let key = block as *const Block as usize;
+                if let Some(lines) = self.prehighlighted.remove(&key) {
+                    self.out.extend(lines);
+                    self.push_blank();
+                } else {
+                    self.code_block(language.as_deref(), code);
+                }
             }
             Block::Mermaid { code } => self.mermaid_block(code),
             Block::Table {
@@ -1245,6 +1353,28 @@ mod tests {
             styled: true,
             theme,
         }
+    }
+
+    #[test]
+    fn parallel_code_highlighting_matches_the_sequential_result() {
+        let mut text = String::new();
+        for index in 0..20 {
+            text.push_str(&format!(
+                "```rust\nfn f{index}() {{ println!(\"{index}\"); }}\n```\n\n"
+            ));
+        }
+        let document = parse(&text);
+        let theme = Theme::dark();
+        let layout_options = options(&theme, 60, false);
+
+        let mut jobs = Vec::new();
+        super::collect_code_jobs(&document.blocks, &mut jobs);
+        assert_eq!(jobs.len(), 20);
+
+        let sequential = super::highlight_jobs(&jobs, &layout_options, 1);
+        let parallel = super::highlight_jobs(&jobs, &layout_options, 4);
+        assert_eq!(sequential.len(), 20);
+        assert_eq!(sequential, parallel);
     }
 
     #[test]

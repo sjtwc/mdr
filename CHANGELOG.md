@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `just bench` / `cargo bench --bench render` measures parse, layout, and paint for
+  a generated ~200 KB document.
+- PTY coverage for resize anchoring, SIGINT/SIGTERM terminal restoration, and
+  scrolling without image retransmission.
+- CLI coverage for missing paths, invalid configuration, broken pipes, and empty
+  input, plus a corrupt-image test.
+
+### Changed
+
+- Fenced code blocks highlight in parallel on multi-core machines, and syntect
+  syntax/theme data loads once per process. A code-heavy 200 KB document now paints
+  in well under the 80 ms cold-start budget instead of spending most of it in
+  syntax highlighting.
+- Resize anchoring picks the anchor match closest to the previous scroll position,
+  so duplicate lines above the viewport cannot pull the reader backwards.
+
 ## [0.1.0-alpha.9](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.8...v0.1.0-alpha.9) - 2026-12-05
 
 ### Added

@@ -81,6 +81,23 @@ fn missing_and_offline_remote_images_are_skipped() {
 }
 
 #[test]
+fn corrupt_images_are_skipped() {
+    let dir = tempdir().expect("temp dir");
+    fs::write(dir.path().join("bad.png"), b"not a png").expect("write corrupt image");
+
+    let document = parse("![Bad](bad.png)\n");
+    let prepared = prepare(
+        &document,
+        Some(dir.path()),
+        true,
+        &offline(),
+        &MermaidOptions::default(),
+    );
+    assert!(prepared.images.is_empty());
+    assert!(prepared.pending.is_empty());
+}
+
+#[test]
 fn images_are_disabled_when_requested() {
     let dir = tempdir().expect("temp dir");
     fs::write(

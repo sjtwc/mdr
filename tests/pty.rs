@@ -735,3 +735,289 @@ fn tui_renders_mermaid_diagram() {
     assert!(exited, "reader did not exit after q");
     assert!(!text.contains("image failed"), "diagram reported failure");
 }
+
+/// Minimal PTY driver shared by the hardening tests.
+struct Session {
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    writer: Option<Box<dyn Write + Send>>,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    captured: Arc<Mutex<Vec<u8>>>,
+    reader: Option<thread::JoinHandle<()>>,
+}
+
+impl Session {
+    fn start(command: CommandBuilder, rows: u16, cols: u16) -> Self {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("open pty");
+        let child = pair.slave.spawn_command(command).expect("spawn mdr");
+        drop(pair.slave);
+
+        let writer = pair.master.take_writer().expect("pty writer");
+        let mut reader = pair.master.try_clone_reader().expect("pty reader");
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&captured);
+        let handle = thread::spawn(move || {
+            let mut buffer = [0_u8; 4096];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => capture
+                        .lock()
+                        .expect("capture lock")
+                        .extend_from_slice(&buffer[..count]),
+                }
+            }
+        });
+
+        Self {
+            master: pair.master,
+            writer: Some(writer),
+            child,
+            captured,
+            reader: Some(handle),
+        }
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.captured.lock().expect("capture lock")).to_string()
+    }
+
+    fn len(&self) -> usize {
+        self.captured.lock().expect("capture lock").len()
+    }
+
+    fn wait_for(&self, needle: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self.text().contains(needle) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn send(&mut self, bytes: &[u8]) {
+        let writer = self.writer.as_mut().expect("pty writer");
+        writer.write_all(bytes).expect("write to pty");
+        writer.flush().expect("flush pty");
+    }
+
+    fn resize(&self, rows: u16, cols: u16) {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("resize pty");
+    }
+
+    fn signal(&self, signal: &str) {
+        let pid = self.child.process_id().expect("child pid");
+        let status = std::process::Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg(pid.to_string())
+            .status()
+            .expect("run kill");
+        assert!(status.success(), "kill -{signal} failed");
+    }
+
+    fn wait_for_exit(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self.child.try_wait().expect("wait for mdr").is_some() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        false
+    }
+
+    fn join(&mut self) {
+        if let Some(handle) = self.reader.take() {
+            let _ = handle.join();
+        }
+    }
+
+    fn finish(mut self) -> String {
+        drop(self.writer.take());
+        let exited = self.wait_for_exit(Duration::from_secs(5));
+        self.join();
+        let text = self.text();
+        assert!(exited, "reader did not exit: {text:?}");
+        text
+    }
+
+    fn quit(mut self) -> String {
+        self.send(b"q");
+        self.finish()
+    }
+}
+
+fn kitty_command(path: &std::path::Path) -> CommandBuilder {
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_mdr"));
+    command.arg(path);
+    command.env("MDR_GRAPHICS", "1");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("TERM", "xterm-kitty");
+    command.env("TERM_PROGRAM", "kitty");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+    command
+}
+
+#[test]
+fn resize_preserves_the_visible_anchor() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("resize.md");
+    let mut document = String::from("# Header\n\n");
+    for index in 0..60 {
+        document.push_str(&format!("line {index:03} content\n\n"));
+    }
+    fs::write(&document_path, document).expect("write document");
+
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_mdr"));
+    command.arg(&document_path);
+    command.env("MDR_GRAPHICS", "0");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("TERM", "xterm-256color");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+
+    let mut session = Session::start(command, 24, 80);
+    assert!(
+        session.wait_for("line 000", Duration::from_secs(5)),
+        "initial frame did not render"
+    );
+
+    // Twenty one-line scrolls put `line 009` at the top of the viewport.
+    session.send(b"jjjjjjjjjjjjjjjjjjjj");
+    assert!(
+        session.wait_for(" 21:", Duration::from_secs(5)),
+        "scroll position did not reach line 21: {:?}",
+        session.text()
+    );
+
+    let before = session.len();
+    session.resize(20, 60);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut redrawn = false;
+    while Instant::now() < deadline {
+        let text = session.text();
+        if text[before.min(text.len())..].contains("line 009")
+            && text[before.min(text.len())..].contains(" 21:")
+        {
+            redrawn = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        redrawn,
+        "resize did not keep the anchored line: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(
+        text.contains("\x1b[?1049l"),
+        "resize session did not restore the terminal"
+    );
+}
+
+#[test]
+fn signals_restore_the_terminal() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("signal.md");
+    fs::write(&document_path, "# Signal\n\nBody text\n").expect("write document");
+
+    for signal in ["TERM", "INT"] {
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_mdr"));
+        command.arg(&document_path);
+        command.env("MDR_GRAPHICS", "0");
+        command.env("MDR_TEXT_SIZING", "off");
+        command.env("TERM", "xterm-256color");
+        command.env_remove("TMUX");
+        command.env_remove("STY");
+
+        let session = Session::start(command, 24, 80);
+        assert!(
+            session.wait_for("\x1b[?1049h", Duration::from_secs(5)),
+            "reader never entered the alternate screen"
+        );
+        assert!(
+            session.wait_for("Body text", Duration::from_secs(5)),
+            "reader never drew the document"
+        );
+
+        session.signal(signal);
+        let text = session.finish();
+        assert!(
+            text.contains("\x1b[?1049l"),
+            "SIG{signal} did not leave the alternate screen: {text:?}"
+        );
+        assert!(
+            text.contains("\x1b[?25h"),
+            "SIG{signal} did not restore the cursor: {text:?}"
+        );
+        assert!(
+            !text.to_lowercase().contains("panicked"),
+            "SIG{signal} panicked: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn scrolling_does_not_retransmit_images() {
+    let dir = tempdir().expect("temp dir");
+    fs::write(
+        dir.path().join("pixel.png"),
+        include_bytes!("fixtures/pixel.png"),
+    )
+    .expect("write image");
+    let document_path = dir.path().join("scroll-image.md");
+    let mut document = String::from("# Graphics\n\n![Pixel](pixel.png)\n\n");
+    for index in 0..80 {
+        document.push_str(&format!("after {index}\n\n"));
+    }
+    fs::write(&document_path, document).expect("write document");
+
+    let mut session = Session::start(kitty_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("a=t,f=100", Duration::from_secs(5)),
+        "image was never transmitted: {:?}",
+        session.text()
+    );
+
+    let transmissions = session.text().matches("a=t,f=100").count();
+    assert_eq!(transmissions, 1);
+
+    for _ in 0..3 {
+        session.send(b"G");
+        thread::sleep(Duration::from_millis(150));
+        session.send(b"gg");
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    let transmissions = session.text().matches("a=t,f=100").count();
+    assert_eq!(
+        transmissions, 1,
+        "scrolling retransmitted the image {} times",
+        transmissions
+    );
+
+    let text = session.quit();
+    assert!(
+        text.contains("a=d,d=A"),
+        "image placement was not deleted on exit: {text:?}"
+    );
+}

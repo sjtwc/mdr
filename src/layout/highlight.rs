@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use syntect::{
     easy::HighlightLines,
     highlighting::{FontStyle, Style, Theme as SyntectTheme, ThemeSet},
@@ -7,17 +9,28 @@ use syntect::{
 use super::{Span, TextStyle};
 use crate::theme::{Rgb, Theme};
 
+/// Load the bundled syntaxes once per process rather than on every reflow.
+fn default_syntax_set() -> &'static SyntaxSet {
+    static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SYNTAX_SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+/// Load the bundled highlight themes once per process.
+fn default_theme_set() -> &'static ThemeSet {
+    static THEME_SET: OnceLock<ThemeSet> = OnceLock::new();
+    THEME_SET.get_or_init(ThemeSet::load_defaults)
+}
+
 /// Cached syntect syntax and theme data for layout.
 pub(super) struct Highlighter {
-    syntax_set: SyntaxSet,
+    syntax_set: &'static SyntaxSet,
     theme: SyntectTheme,
     code_bg: Rgb,
 }
 
 impl Highlighter {
     pub(super) fn new(theme: &Theme) -> Self {
-        let syntax_set = SyntaxSet::load_defaults_newlines();
-        let theme_set = ThemeSet::load_defaults();
+        let theme_set = default_theme_set();
         let syntect_theme = theme_set
             .themes
             .get(theme.syntax_theme_name())
@@ -26,14 +39,14 @@ impl Highlighter {
             .unwrap_or_default();
 
         Self {
-            syntax_set,
+            syntax_set: default_syntax_set(),
             theme: syntect_theme,
             code_bg: theme.code_bg,
         }
     }
 
     pub(super) fn syntax_set(&self) -> &SyntaxSet {
-        &self.syntax_set
+        self.syntax_set
     }
 
     pub(super) fn syntax(&self, language: Option<&str>) -> &SyntaxReference {
