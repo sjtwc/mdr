@@ -1021,3 +1021,216 @@ fn scrolling_does_not_retransmit_images() {
         "image placement was not deleted on exit: {text:?}"
     );
 }
+
+fn plain_command(path: &std::path::Path) -> CommandBuilder {
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_mdr"));
+    command.arg(path);
+    command.env("MDR_GRAPHICS", "0");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("TERM", "xterm-256color");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+    command
+}
+
+#[test]
+fn editing_the_file_reloads_in_place() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("live.md");
+    fs::write(&document_path, "# Live\n\nOriginal body\n").expect("write document");
+
+    let session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("Original body", Duration::from_secs(5)),
+        "initial document did not render: {:?}",
+        session.text()
+    );
+
+    fs::write(&document_path, "# Live\n\nReloaded body\n").expect("rewrite document");
+    assert!(
+        session.wait_for("Reloaded body", Duration::from_secs(5)),
+        "watch did not reload the document: {:?}",
+        session.text()
+    );
+    assert!(
+        session.wait_for("reloaded", Duration::from_secs(2)),
+        "reload status was not shown"
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn reload_preserves_the_visible_anchor() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("anchor.md");
+    let mut document = String::from("# Header\n\n");
+    for index in 0..60 {
+        document.push_str(&format!("line {index:03} content\n\n"));
+    }
+    fs::write(&document_path, &document).expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("line 000", Duration::from_secs(5)),
+        "initial frame did not render"
+    );
+
+    session.send(b"jjjjjjjjjjjjjjjjjjjj");
+    assert!(
+        session.wait_for(" 21:", Duration::from_secs(5)),
+        "scroll position did not reach line 21: {:?}",
+        session.text()
+    );
+
+    // Insert a paragraph before the viewport, shifting the anchored line down.
+    fs::write(
+        &document_path,
+        document.replacen("# Header\n\n", "# Header\n\nnew intro\n\n", 1),
+    )
+    .expect("rewrite document");
+
+    assert!(
+        session.wait_for(" 23:", Duration::from_secs(5)),
+        "reload did not keep the anchored line: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn no_watch_keeps_the_document_until_forced_reload() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("static.md");
+    fs::write(&document_path, "# Static\n\nOriginal body\n").expect("write document");
+
+    let mut command = plain_command(&document_path);
+    command.arg("--no-watch");
+    let mut session = Session::start(command, 24, 80);
+    assert!(
+        session.wait_for("Original body", Duration::from_secs(5)),
+        "initial document did not render"
+    );
+
+    fs::write(&document_path, "# Static\n\nForced body\n").expect("rewrite document");
+    thread::sleep(Duration::from_millis(1200));
+    assert!(
+        !session.text().contains("Forced body"),
+        "--no-watch reloaded automatically: {:?}",
+        session.text()
+    );
+
+    session.send(b"r");
+    assert!(
+        session.wait_for("Forced body", Duration::from_secs(5)),
+        "r did not force a reload: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn deleting_the_file_keeps_the_previous_document() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("deleted.md");
+    fs::write(&document_path, "# Deleted\n\nOriginal body\n").expect("write document");
+
+    let session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("Original body", Duration::from_secs(5)),
+        "initial document did not render"
+    );
+
+    fs::remove_file(&document_path).expect("remove document");
+    assert!(
+        session.wait_for("reload failed", Duration::from_secs(5)),
+        "deleting the file did not report an error: {:?}",
+        session.text()
+    );
+
+    fs::write(&document_path, "# Deleted\n\nRecovered body\n").expect("recreate document");
+    assert!(
+        session.wait_for("Recovered body", Duration::from_secs(5)),
+        "recreated file did not reload: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn stdin_reload_reports_nothing_to_reload() {
+    let binary = env!("CARGO_BIN_EXE_mdr").replace('\'', "'\\''");
+    let script = format!("printf '# Stdin\\n\\nBody text\\n' | '{binary}'");
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", &script]);
+    command.env("MDR_GRAPHICS", "0");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("TERM", "xterm-256color");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+
+    let mut session = Session::start(command, 24, 80);
+    assert!(
+        session.wait_for("Body text", Duration::from_secs(5)),
+        "stdin document did not render"
+    );
+
+    session.send(b"r");
+    assert!(
+        session.wait_for("nothing to reload for stdin", Duration::from_secs(3)),
+        "stdin reload did not report a status message: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn image_only_changes_refresh_the_graphic() {
+    let dir = tempdir().expect("temp dir");
+    let image_path = dir.path().join("pixel.png");
+    fs::write(&image_path, include_bytes!("fixtures/pixel.png")).expect("write image");
+    let document_path = dir.path().join("image.md");
+    fs::write(
+        &document_path,
+        "# Image\n\n![Pixel](pixel.png)\n\nAfter the image.\n",
+    )
+    .expect("write document");
+
+    let session = Session::start(kitty_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("a=t,f=100", Duration::from_secs(5)),
+        "image was never transmitted: {:?}",
+        session.text()
+    );
+
+    // Swap the pixel for the SVG fixture; the loader detects SVG content even
+    // though the path still ends in .png.
+    fs::write(&image_path, include_bytes!("fixtures/icon.svg")).expect("replace image");
+
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut retransmitted = false;
+    while Instant::now() < deadline {
+        if session.text().matches("a=t,f=100").count() >= 2 {
+            retransmitted = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        retransmitted,
+        "image-only change did not retransmit the graphic: {:?}",
+        session.text()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}

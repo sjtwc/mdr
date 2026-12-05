@@ -1,7 +1,8 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
+    fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,16 +26,17 @@ use regex::{Regex, RegexBuilder};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
-    doc::Document,
+    doc::{self, Document},
     image::{
-        CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap, MermaidMap, MermaidResult, MermaidState,
-        PreparedImages, RemoteResult,
+        self, CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap, MermaidMap, MermaidOptions,
+        MermaidResult, MermaidState, PreparedImages, RemoteConfig, RemoteResult,
     },
     kitty::{self, Registry, SourceRect},
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind, Span, TextStyle},
     render::paint,
     term::TerminalGuard,
     theme::Theme,
+    watch::{self, FileWatcher},
 };
 
 const SCROLL_POLL: Duration = Duration::from_millis(100);
@@ -103,41 +105,38 @@ struct Highlight {
     style: TextStyle,
 }
 
+/// Inputs needed to open the reader and, when the document is a file, reload it.
+pub struct ReaderOptions {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub base_dir: Option<PathBuf>,
+    pub width_cap: u16,
+    pub images_enabled: bool,
+    pub graphics: bool,
+    pub max_image_rows: usize,
+    pub text_sizing: bool,
+    pub watch: bool,
+    pub remote: RemoteConfig,
+    pub mermaid: MermaidOptions,
+}
+
 /// Run the full-screen reader.
-#[allow(clippy::too_many_arguments)]
 pub fn run_tui(
-    document: &Document,
+    document: Document,
     prepared: PreparedImages,
-    name: &str,
-    width_cap: u16,
-    images_enabled: bool,
-    graphics: bool,
-    max_image_rows: usize,
+    options: ReaderOptions,
     theme: &Theme,
-    text_sizing: bool,
 ) -> Result<()> {
     let _guard = TerminalGuard::enter()?;
     let (columns, rows) = terminal::size().context("failed to read the terminal size")?;
     let (cell_width, cell_height) = cell_metrics();
-    let mut app = App::new(
-        document,
-        prepared,
-        name,
-        width_cap,
-        images_enabled,
-        graphics,
-        max_image_rows,
-        cell_width,
-        cell_height,
-        theme,
-        text_sizing,
-    );
+    let mut app = App::new(document, prepared, options, cell_width, cell_height, theme);
     app.reflow(columns, rows);
     app.run(rows)
 }
 
 struct App<'a> {
-    document: &'a Document,
+    document: Document,
     images: ImageMap,
     image_by_id: HashMap<u32, Arc<ImageAsset>>,
     pending: HashSet<String>,
@@ -147,6 +146,12 @@ struct App<'a> {
     failed_images: usize,
     theme: &'a Theme,
     name: String,
+    path: Option<PathBuf>,
+    base_dir: Option<PathBuf>,
+    remote: RemoteConfig,
+    mermaid_options: MermaidOptions,
+    watcher: Option<FileWatcher>,
+    last_watch_poll: Instant,
     lines: Vec<Line>,
     scroll: usize,
     key_pending: Option<Pending>,
@@ -161,6 +166,7 @@ struct App<'a> {
     width_cap: u16,
     article_width: usize,
     screen_width: u16,
+    screen_height: u16,
     images_enabled: bool,
     graphics: bool,
     max_image_rows: usize,
@@ -172,42 +178,31 @@ struct App<'a> {
 }
 
 impl<'a> App<'a> {
-    #[allow(clippy::too_many_arguments)]
     fn new(
-        document: &'a Document,
+        document: Document,
         prepared: PreparedImages,
-        name: &str,
-        width_cap: u16,
-        images_enabled: bool,
-        graphics: bool,
-        max_image_rows: usize,
+        options: ReaderOptions,
         cell_width: u32,
         cell_height: u32,
         theme: &'a Theme,
-        text_sizing: bool,
     ) -> Self {
-        let PreparedImages {
-            images,
-            pending,
-            receiver,
-            mermaid,
-            mermaid_receiver,
-        } = prepared;
-        let image_by_id = images
-            .values()
-            .map(|asset| (asset.id, Arc::clone(asset)))
-            .collect();
-        Self {
+        let mut app = Self {
             document,
-            images,
-            image_by_id,
-            pending,
-            remote_rx: receiver,
-            mermaid,
-            mermaid_rx: mermaid_receiver,
+            images: ImageMap::new(),
+            image_by_id: HashMap::new(),
+            pending: HashSet::new(),
+            remote_rx: None,
+            mermaid: MermaidMap::new(),
+            mermaid_rx: None,
             failed_images: 0,
             theme,
-            name: name.to_string(),
+            name: options.name,
+            path: options.path,
+            base_dir: options.base_dir,
+            remote: options.remote,
+            mermaid_options: options.mermaid,
+            watcher: None,
+            last_watch_poll: Instant::now(),
             lines: Vec::new(),
             scroll: 0,
             key_pending: None,
@@ -219,18 +214,120 @@ impl<'a> App<'a> {
             jump_back: Vec::new(),
             jump_forward: Vec::new(),
             status_message: None,
-            width_cap,
-            article_width: usize::from(width_cap),
+            width_cap: options.width_cap,
+            article_width: usize::from(options.width_cap),
             screen_width: 80,
-            images_enabled,
-            graphics,
-            max_image_rows,
+            screen_height: 24,
+            images_enabled: options.images_enabled,
+            graphics: options.graphics,
+            max_image_rows: options.max_image_rows,
             cell_width,
             cell_height,
             registry: Registry::new(),
-            text_sizing,
+            text_sizing: options.text_sizing,
             help: false,
+        };
+        app.apply_prepared(prepared);
+        if options.watch {
+            app.retarget_watch();
         }
+        app
+    }
+
+    fn apply_prepared(&mut self, prepared: PreparedImages) {
+        let PreparedImages {
+            images,
+            pending,
+            receiver,
+            mermaid,
+            mermaid_receiver,
+        } = prepared;
+        self.image_by_id = images
+            .values()
+            .map(|asset| (asset.id, Arc::clone(asset)))
+            .collect();
+        self.images = images;
+        self.pending = pending;
+        self.remote_rx = receiver;
+        self.mermaid = mermaid;
+        self.mermaid_rx = mermaid_receiver;
+        self.failed_images = 0;
+    }
+
+    /// Rebuild watcher targets from the current document and image references.
+    fn retarget_watch(&mut self) {
+        let Some(path) = &self.path else {
+            self.watcher = None;
+            return;
+        };
+
+        let mut targets = BTreeSet::new();
+        targets.insert(path.clone());
+        for image_path in image::local_image_paths(&self.document, self.base_dir.as_deref()) {
+            targets.insert(image_path);
+        }
+        let targets: Vec<PathBuf> = targets.into_iter().collect();
+
+        match &mut self.watcher {
+            Some(watcher) => watcher.retarget(targets),
+            None => self.watcher = Some(FileWatcher::new(targets, watch::DEBOUNCE)),
+        }
+        self.last_watch_poll = Instant::now();
+    }
+
+    fn poll_watch(&mut self) -> bool {
+        if self.watcher.is_none() || self.last_watch_poll.elapsed() < watch::POLL_INTERVAL {
+            return false;
+        }
+        self.last_watch_poll = Instant::now();
+        let changed = self
+            .watcher
+            .as_mut()
+            .is_some_and(|watcher| watcher.poll(Instant::now()));
+        if changed {
+            self.reload();
+        }
+        changed
+    }
+
+    /// Re-read the file, preserving the visible anchor and dropping stale assets.
+    fn reload(&mut self) {
+        let Some(path) = self.path.clone() else {
+            self.status_message = Some("nothing to reload for stdin".to_string());
+            return;
+        };
+
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                // The watcher already recorded the failed fingerprint, so a
+                // repeated failure will not retrigger until the file changes.
+                self.status_message = Some(format!("reload failed: {error}"));
+                return;
+            }
+        };
+
+        let document = doc::parse(&text);
+        let prepared = image::prepare(
+            &document,
+            self.base_dir.as_deref(),
+            self.graphics,
+            &self.remote,
+            &self.mermaid_options,
+        );
+
+        if self.graphics {
+            let mut stdout = io::stdout();
+            let _ = stdout.write_all(self.registry.cleanup().as_bytes());
+            let _ = stdout.flush();
+            self.registry = Registry::new();
+        }
+
+        self.document = document;
+        self.apply_prepared(prepared);
+        self.reflow(self.screen_width, self.screen_height);
+        self.retarget_watch();
+        self.status_message = Some("reloaded".to_string());
     }
 
     fn run(&mut self, mut rows: u16) -> Result<()> {
@@ -252,6 +349,9 @@ impl<'a> App<'a> {
             }
             if self.drain_mermaid() {
                 self.reflow(self.screen_width, rows);
+                dirty = true;
+            }
+            if self.poll_watch() {
                 dirty = true;
             }
             if dirty {
@@ -306,11 +406,12 @@ impl<'a> App<'a> {
         self.cell_width = cell_width;
         self.cell_height = cell_height;
         self.screen_width = columns.max(1);
+        self.screen_height = rows.max(1);
         let available = usize::from(columns.saturating_sub(2)).max(10);
         let width = available.min(usize::from(self.width_cap)).max(10);
         self.article_width = width;
         let rendered = layout::layout(
-            self.document,
+            &self.document,
             &LayoutOptions {
                 width,
                 text_sizing: self.text_sizing,
@@ -1095,6 +1196,7 @@ impl<'a> App<'a> {
 
         match key.code {
             KeyCode::Char('q') => return true,
+            KeyCode::Char('r') => self.reload(),
             KeyCode::Esc => {
                 if self.search.highlight || !self.search.matches.is_empty() {
                     self.clear_search();
@@ -1533,6 +1635,7 @@ const HELP_LINES: &[&str] = &[
     "Enter / o / gx   open link",
     "Ctrl-o / Ctrl-i  jump back / forward",
     "t                table of contents",
+    "r                reload file",
     "F1 / g?          help",
     "q / Ctrl-C       quit",
 ];

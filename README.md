@@ -8,8 +8,8 @@ A fast, native Markdown reader for Kitty-compatible terminals.
 
 > **Status: 0.1.0.** The CLI, document IR, layout, themes, syntax highlighting,
 > scroll-only reader mode, search, TOC, link handling, local/remote graphics, SVG,
-> and Mermaid diagrams are in place. Code layout highlights in parallel and a
-> `just bench` harness tracks the startup budget. Watch is upcoming.
+> Mermaid diagrams, and live reload are in place. Code layout highlights in parallel
+> and a `just bench` harness tracks the startup budget.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -37,10 +37,11 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - Mermaid fenced blocks render in the background through `mmdc` when available,
   fall back to `npx @mermaid-js/mermaid-cli` with `--mermaid=on`, use a disk cache,
   and fall back to the source code block on failure.
+- File and local-image changes reload in place, preserving the visible anchor;
+  `r` forces a reload and `--no-watch` disables automatic watching.
 
 ## Planned features
 
-- File watch/reload with anchored scroll position.
 - Better table cell formatting and nested callouts.
 - Kitty and Ghostty first; tmux falls back to styled text without graphics.
 
@@ -77,6 +78,7 @@ mdr --no-images README.md     # captions only, no graphics
 mdr --offline README.md       # never fetch remote images
 mdr --allow-http README.md    # permit plain-HTTP image URLs
 mdr --mermaid=on README.md    # allow npx for Mermaid if mmdc is absent
+mdr --no-watch README.md      # disable live reload
 ```
 
 Mermaid uses `mmdc` automatically when installed. `--mermaid=on` opts into
@@ -113,6 +115,7 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 | `Enter` / `o` / `gx` | Open selected link, or first link on the top visible line |
 | `]l` / `[l` | Next / previous link |
 | `Ctrl-o` / `Ctrl-i` | Jump back / forward |
+| `r` | Reload the file |
 | `F1` / `g?` | Help |
 | `q` / `Ctrl-C` | Quit |
 

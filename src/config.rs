@@ -21,7 +21,6 @@ pub struct Config {
     pub render: RenderConfig,
     pub images: ImagesConfig,
     pub mermaid: MermaidConfig,
-    #[allow(dead_code)] // Consumed by the watch milestone.
     pub watch: bool,
     pub no_color: bool,
 }

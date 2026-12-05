@@ -125,7 +125,8 @@ restore cursor-relative motions.
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
 | `image` | local/remote resolution, decode, SVG, Mermaid, cache, PNG encoding |
-| `ui` | event loop, focus, Nvim keymap, search, TOC, links, graphics placement, cleanup |
+| `ui` | event loop, focus, Nvim keymap, search, TOC, links, reload, graphics placement, cleanup |
+| `watch` | poll-based file fingerprints and reload debounce |
 | `headless` (planned) | plain text and captions |
 
 ## Invariants
@@ -213,6 +214,20 @@ theme, and pruned by the configured cache size. Failures restore the source code
 block and add a muted error note. The same pixel limits and prescaling rules apply
 as other images.
 
+## Watch and reload
+
+Local files reload in place when the document or a referenced local image changes.
+`mdr` fingerprints the document path and resolved local image paths every 400 ms and
+waits for a 250 ms quiet period before reloading, which tolerates atomic editor
+saves and partial writes. stdin sources are never watched.
+
+Reload re-reads, re-parses, and re-prepares images, then reflows with the existing
+visible-anchor logic so the top block stays put. Kitty placements are deleted and
+the image registry is reset before new assets are transmitted, because image IDs
+are reused. On read failure the previous document stays visible and the status bar
+reports the error. `r` forces a reload; `--no-watch` or `watch = false` disables
+automatic watching.
+
 ## tmux
 
 v1 detects `$TMUX` and renders styled text without graphics or automatic OSC 66.
@@ -238,12 +253,13 @@ in the development guide covers process launch and first paint.
 ## Testing
 
 Protocol encoders, image decoding, layout, wrapping, tables, search matching,
-highlight splitting, and Mermaid fallback states are unit-tested. Remote fetching
-is tested against a local HTTP server, including content-type, size, SSRF, and
-disk-cache behavior; a real HTTPS JPEG test is ignored by default and run
-manually. Rendered output uses `insta` snapshots. TUI startup, piped stdin, help,
-search, TOC, scroll navigation, resize anchoring, Mermaid rendering, graphics
-transmission/cleanup, and SIGINT/SIGTERM restoration use PTY tests. The graphics
-tests force `MDR_GRAPHICS=1` and check transmit, place, delete, and that scrolling
-does not retransmit. CLI tests cover missing paths, invalid configuration, broken
-pipes, and empty input. Real Kitty/Ghostty rendering remains a manual matrix.
+highlight splitting, Mermaid fallback states, and watch fingerprints/debounce are
+unit-tested. Remote fetching is tested against a local HTTP server, including
+content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
+ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
+startup, piped stdin, help, search, TOC, scroll navigation, resize anchoring,
+Mermaid rendering, graphics transmission/cleanup, SIGINT/SIGTERM restoration, and
+live reload use PTY tests. The graphics tests force `MDR_GRAPHICS=1` and check
+transmit, place, delete, and that scrolling does not retransmit. CLI tests cover
+missing paths, invalid configuration, broken pipes, and empty input. Real
+Kitty/Ghostty rendering remains a manual matrix.

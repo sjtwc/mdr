@@ -177,6 +177,18 @@ fn resolve_path(source: &str, base_dir: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Resolve local image paths referenced by a document, for file watching.
+#[must_use]
+pub fn local_image_paths(document: &Document, base_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut sources = BTreeSet::new();
+    collect_sources(&document.blocks, &mut sources);
+    sources
+        .into_iter()
+        .filter(|source| !is_remote(source))
+        .map(|source| resolve_path(&source, base_dir))
+        .collect()
+}
+
 fn caption_for(source: &str) -> String {
     let path = source.split(['?', '#']).next().unwrap_or(source);
     Path::new(path)
