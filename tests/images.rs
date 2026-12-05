@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use mdr_cli::{
     doc::parse,
-    image::{MermaidOptions, RemoteConfig, prepare},
+    image::{MermaidOptions, RemoteConfig, local_image_paths, prepare},
 };
 use tempfile::tempdir;
 
@@ -117,4 +117,15 @@ fn images_are_disabled_when_requested() {
         .images
         .is_empty()
     );
+}
+
+#[test]
+fn local_image_paths_resolve_relative_sources_and_skip_remote() {
+    let document =
+        parse("![A](a.png)\n\n![Remote](https://example.com/b.png)\n\n![Absolute](/tmp/c.png)\n");
+    let paths = local_image_paths(&document, Some(Path::new("/base")));
+
+    assert_eq!(paths.len(), 2);
+    assert!(paths.contains(&std::path::PathBuf::from("/base/a.png")));
+    assert!(paths.contains(&std::path::PathBuf::from("/tmp/c.png")));
 }

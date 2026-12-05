@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- File and local-image changes reload in place with a 400 ms poll and 250 ms
+  debounce, preserving the visible scroll anchor.
+- `r` forces a reload; `--no-watch` and `watch = false` disable automatic watching.
+- Reloads delete Kitty placements and reset the image registry so reused image IDs
+  cannot leave stale graphics on screen.
+- Read errors or deleted files keep the previous document visible with a status
+  message, and recreated files reload normally.
+
 ## [0.1.0](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.10...v0.1.0) - 2026-12-05
 
 ### Changed

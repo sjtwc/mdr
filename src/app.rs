@@ -80,17 +80,20 @@ pub fn run() -> Result<()> {
                 &mermaid_options,
             );
             let max_image_rows = usize::from(config.images.max_image_height).max(1);
-            match ui::run_tui(
-                &document,
-                prepared,
-                &input.name,
-                config.render.width,
-                config.images.enabled,
+            let reader_options = ui::ReaderOptions {
+                name: input.name.clone(),
+                path: input.path.clone(),
+                base_dir: base_dir.map(Path::to_path_buf),
+                width_cap: config.render.width,
+                images_enabled: config.images.enabled,
                 graphics,
                 max_image_rows,
-                &theme,
                 text_sizing,
-            ) {
+                watch: config.watch,
+                remote: remote_config,
+                mermaid: mermaid_options,
+            };
+            match ui::run_tui(document, prepared, reader_options, &theme) {
                 Ok(()) => Ok(()),
                 Err(error) if !cli.tui => {
                     eprintln!("mdr: TUI unavailable: {error:#}; falling back to plain text");

@@ -13,6 +13,7 @@ pub mod source;
 pub mod term;
 pub mod theme;
 pub mod ui;
+pub mod watch;
 
 /// The crate version, as reported by `mdr --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
