@@ -124,7 +124,7 @@ restore cursor-relative motions.
 | `render` | lines, SGR, OSC 8, OSC 66, stream/screen painters |
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
-| `image` | local/remote resolution, decode, prescale, cache, PNG encoding |
+| `image` | local/remote resolution, decode, SVG, Mermaid, cache, PNG encoding |
 | `ui` | event loop, focus, Nvim keymap, search, TOC, links, graphics placement, cleanup |
 | `headless` (planned) | plain text and captions |
 
@@ -195,6 +195,24 @@ Ghostty are detected from the environment.
 - `MDR_ALLOW_PRIVATE_NETWORK=1` opts into loopback/private-network fetches for
   intranet documents.
 
+## Mermaid
+
+Fenced blocks with the `mermaid` language are parsed as `Block::Mermaid` instead of
+code. `image::mermaid` resolves a renderer and schedules background work:
+
+- `mmdc` is used automatically when installed.
+- `--mermaid=on` permits `npx -y @mermaid-js/mermaid-cli` as a fallback.
+- `--mermaid=off` leaves the block as source code.
+- `MDR_MERMAID_CMD` overrides the renderer command.
+
+Rendering runs in one worker so multiple diagrams do not launch competing browser
+processes. The layout shows a compact “rendering mermaid diagram…” placeholder
+until the result arrives, then reflows. Rendered PNGs are cached under
+`$XDG_CACHE_HOME/mdr/mermaid` (or `~/.cache/mdr/mermaid`), keyed by source and
+theme, and pruned by the configured cache size. Failures restore the source code
+block and add a muted error note. The same pixel limits and prescaling rules apply
+as other images.
+
 ## tmux
 
 v1 detects `$TMUX` and renders styled text without graphics or automatic OSC 66.
@@ -206,10 +224,11 @@ later milestone.
 ## Testing
 
 Protocol encoders, image decoding, layout, wrapping, tables, search matching,
-highlight splitting, and focus motions are unit-tested. Remote fetching is tested
-against a local HTTP server, including content-type, size, SSRF, and disk-cache
-behavior; a real HTTPS JPEG test is ignored by default and run manually. Rendered
-output uses `insta` snapshots. TUI startup, piped stdin, help, search, TOC,
-scroll navigation, graphics transmission/cleanup, and resize behavior use PTY
-tests; the graphics test forces `MDR_GRAPHICS=1` and checks transmit, place, and
-delete sequences. Real Kitty/Ghostty rendering remains a manual matrix.
+highlight splitting, and Mermaid fallback states are unit-tested. Remote fetching
+is tested against a local HTTP server, including content-type, size, SSRF, and
+disk-cache behavior; a real HTTPS JPEG test is ignored by default and run
+manually. Rendered output uses `insta` snapshots. TUI startup, piped stdin, help,
+search, TOC, scroll navigation, Mermaid rendering, graphics
+transmission/cleanup, and resize behavior use PTY tests; the graphics test forces
+`MDR_GRAPHICS=1` and checks transmit, place, and delete sequences. Real
+Kitty/Ghostty rendering remains a manual matrix.

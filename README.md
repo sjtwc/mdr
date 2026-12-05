@@ -6,10 +6,10 @@
 
 A fast, native Markdown reader for Kitty-compatible terminals.
 
-> **Status: M3 reader UX + M4 remote assets.** The CLI, document IR, layout,
-> themes, syntax highlighting, Nvim-style navigation, search, TOC, link handling,
-> and local/remote Kitty graphics with SVG support are in place. Watch and Mermaid
-> are upcoming.
+> **Status: M3 reader UX + M4 remote assets + M5 Mermaid.** The CLI, document IR,
+> layout, themes, syntax highlighting, scroll-only reader mode, search, TOC, link
+> handling, local/remote graphics, SVG, and Mermaid diagrams are in place. Watch is
+> upcoming.
 
 `mdr` is planned as a single Rust binary that renders Markdown as real, selectable
 text with clickable links, syntax-highlighted code, boxed tables, and inline images
@@ -34,10 +34,12 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
   cached under `~/.cache/mdr/remote`, and fall back to captions on failure.
 - Incremental `/` and `?` search with smartcase, match highlighting, `n`/`N`,
   table of contents (`t`), link cycling, and jump history.
+- Mermaid fenced blocks render in the background through `mmdc` when available,
+  fall back to `npx @mermaid-js/mermaid-cli` with `--mermaid=on`, use a disk cache,
+  and fall back to the source code block on failure.
 
 ## Planned features
 
-- Mermaid diagrams.
 - File watch/reload with anchored scroll position.
 - Better table cell formatting and nested callouts.
 - Kitty and Ghostty first; tmux falls back to styled text without graphics.
@@ -72,7 +74,12 @@ mdr --text-sizing off README.md  # disable OSC 66 heading scaling
 mdr --no-images README.md     # captions only, no graphics
 mdr --offline README.md       # never fetch remote images
 mdr --allow-http README.md    # permit plain-HTTP image URLs
+mdr --mermaid=on README.md    # allow npx for Mermaid if mmdc is absent
 ```
+
+Mermaid uses `mmdc` automatically when installed. `--mermaid=on` opts into
+`npx -y @mermaid-js/mermaid-cli`; `--mermaid=off` keeps diagrams as code blocks.
+`MDR_MERMAID_CMD` overrides the renderer command.
 
 Remote images are HTTPS-only by default, capped by timeout, response size, and
 pixel count, limited to image content types, and fetched through a three-worker

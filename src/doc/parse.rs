@@ -126,15 +126,26 @@ fn parse_block<'a>(node: &'a AstNode<'a>) -> Option<Block> {
                 .unwrap_or_else(|| alert.alert_type.default_title().to_string()),
             blocks: parse_blocks(node),
         }),
-        NodeValue::CodeBlock(code) => Some(Block::Code {
-            language: code
+        NodeValue::CodeBlock(code) => {
+            let language = code
                 .info
                 .split_whitespace()
                 .next()
                 .filter(|language| !language.is_empty())
-                .map(ToString::to_string),
-            code: code.literal.trim_end_matches('\n').to_string(),
-        }),
+                .map(ToString::to_string);
+            let literal = code.literal.trim_end_matches('\n').to_string();
+            if language
+                .as_deref()
+                .is_some_and(|language| language.eq_ignore_ascii_case("mermaid"))
+            {
+                Some(Block::Mermaid { code: literal })
+            } else {
+                Some(Block::Code {
+                    language,
+                    code: literal,
+                })
+            }
+        }
         NodeValue::Table(table) => Some(parse_table(node, &table.alignments)),
         NodeValue::ThematicBreak => Some(Block::Rule),
         NodeValue::Image(link) => {
@@ -294,6 +305,15 @@ mod tests {
         assert!(matches!(document.blocks[2], Block::Image { .. }));
         assert!(matches!(document.blocks[3], Block::Image { .. }));
         assert!(matches!(document.blocks[4], Block::Paragraph { .. }));
+    }
+
+    #[test]
+    fn parses_mermaid_fences() {
+        let document = parse("```mermaid\ngraph TD; A-->B;\n```\n");
+        assert!(matches!(
+            document.blocks.first(),
+            Some(Block::Mermaid { .. })
+        ));
     }
 
     #[test]

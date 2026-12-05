@@ -1,5 +1,6 @@
 //! Image resolution, decode, prescale, cache, and remote fetch.
 
+pub mod mermaid;
 mod remote;
 mod svg;
 
@@ -16,6 +17,7 @@ use image::{DynamicImage, ImageFormat, ImageReader};
 
 use crate::doc::{Block, Document, ListItem};
 
+pub use mermaid::{MermaidMap, MermaidOptions, MermaidResult, MermaidState};
 pub use remote::{RemoteConfig, RemoteRequest, RemoteResult, fetch_remote, start_remote};
 
 /// Fallback cell size when the terminal does not report pixel metrics.
@@ -44,6 +46,8 @@ pub struct PreparedImages {
     pub images: ImageMap,
     pub pending: HashSet<String>,
     pub receiver: Option<Receiver<RemoteResult>>,
+    pub mermaid: MermaidMap,
+    pub mermaid_receiver: Option<Receiver<MermaidResult>>,
 }
 
 /// Load local images and schedule remote images for background fetching.
@@ -53,6 +57,7 @@ pub fn prepare(
     base_dir: Option<&Path>,
     enabled: bool,
     remote: &RemoteConfig,
+    mermaid: &MermaidOptions,
 ) -> PreparedImages {
     if !enabled {
         return PreparedImages::default();
@@ -106,10 +111,22 @@ pub fn prepare(
         Some(start_remote(requests, remote.clone()))
     };
 
+    let prepared_mermaid = if enabled {
+        mermaid::prepare(document, mermaid, next_id)
+    } else {
+        mermaid::PreparedMermaid {
+            next_id,
+            ..mermaid::PreparedMermaid::default()
+        }
+    };
+    images.extend(prepared_mermaid.images);
+
     PreparedImages {
         images,
         pending,
         receiver,
+        mermaid: prepared_mermaid.states,
+        mermaid_receiver: prepared_mermaid.receiver,
     }
 }
 
@@ -311,7 +328,7 @@ pub fn display_box(
 mod tests {
     use std::path::Path;
 
-    use super::{ImageAsset, RemoteConfig, display_box, prepare};
+    use super::{ImageAsset, MermaidOptions, RemoteConfig, display_box, prepare};
     use crate::doc::parse;
 
     fn asset(width: u32, height: u32) -> ImageAsset {
@@ -353,7 +370,7 @@ mod tests {
             cache_dir: None,
             ..RemoteConfig::default()
         };
-        let prepared = prepare(&document, None, true, &remote);
+        let prepared = prepare(&document, None, true, &remote, &MermaidOptions::default());
         assert!(prepared.images.is_empty());
         assert!(prepared.pending.is_empty());
         assert!(prepared.receiver.is_none());
@@ -367,6 +384,7 @@ mod tests {
             Some(Path::new(".")),
             true,
             &RemoteConfig::default(),
+            &MermaidOptions::default(),
         );
         assert!(prepared.images.is_empty());
     }

@@ -9,7 +9,7 @@ use std::{
 
 use mdr_cli::{
     doc::parse,
-    image::{RemoteConfig, RemoteRequest, fetch_remote, prepare},
+    image::{MermaidOptions, RemoteConfig, RemoteRequest, fetch_remote, prepare},
 };
 use tempfile::tempdir;
 
@@ -152,7 +152,13 @@ fn rejects_oversized_content_length() {
 fn prepare_schedules_background_remote_fetch() {
     let (url, server) = serve_once(PNG, "image/png", "200 OK", None);
     let document = parse(&format!("![pixel]({url})\n"));
-    let prepared = prepare(&document, None, true, &remote_config(None));
+    let prepared = prepare(
+        &document,
+        None,
+        true,
+        &remote_config(None),
+        &MermaidOptions::default(),
+    );
 
     assert!(prepared.images.is_empty());
     assert!(prepared.pending.contains(&url));
