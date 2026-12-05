@@ -60,7 +60,6 @@ struct Search {
     matches: Vec<Match>,
     current: Option<usize>,
     highlight: bool,
-    saved_focus: usize,
     saved_scroll: usize,
 }
 
@@ -145,7 +144,6 @@ struct App<'a> {
     name: String,
     lines: Vec<Line>,
     scroll: usize,
-    focus: usize,
     key_pending: Option<Pending>,
     pending_since: Instant,
     search: Search,
@@ -203,7 +201,6 @@ impl<'a> App<'a> {
             name: name.to_string(),
             lines: Vec::new(),
             scroll: 0,
-            focus: 0,
             key_pending: None,
             pending_since: Instant::now(),
             search: Search::default(),
@@ -291,7 +288,6 @@ impl<'a> App<'a> {
     }
 
     fn reflow(&mut self, columns: u16, rows: u16) {
-        let focus_anchor = self.lines.get(self.focus).map(Line::plain_text);
         let scroll_anchor = self.visible_anchor();
         let (cell_width, cell_height) = cell_metrics();
         self.cell_width = cell_width;
@@ -317,17 +313,11 @@ impl<'a> App<'a> {
             },
         );
         self.lines = rendered.lines;
-        if let Some(anchor) = focus_anchor {
-            if let Some(index) = self.find_line(&anchor) {
-                self.focus = index;
-            }
-        }
         if let Some(anchor) = scroll_anchor {
             if let Some(index) = self.find_line(&anchor) {
                 self.scroll = index;
             }
         }
-        self.set_focus(self.focus);
         self.rebuild_toc();
         self.rebuild_links();
         self.refresh_search();
@@ -394,115 +384,54 @@ impl<'a> App<'a> {
         }
     }
 
-    fn is_focusable(line: &Line) -> bool {
-        !line.is_blank() && !matches!(line.kind, LineKind::Graphic(_) | LineKind::Placeholder)
-    }
-
-    fn find_focusable_forward(lines: &[Line], start: usize) -> Option<usize> {
-        lines
-            .iter()
-            .enumerate()
-            .skip(start.min(lines.len()))
-            .find(|(_, line)| Self::is_focusable(line))
-            .map(|(index, _)| index)
-    }
-
-    fn find_focusable_backward(lines: &[Line], start: usize) -> Option<usize> {
-        if lines.is_empty() {
-            return None;
-        }
-        let start = start.min(lines.len().saturating_sub(1));
-        (0..=start)
-            .rev()
-            .find(|&index| Self::is_focusable(&lines[index]))
-    }
-
-    fn set_focus(&mut self, index: usize) {
-        if self.lines.is_empty() {
-            self.focus = 0;
-            return;
-        }
-        let index = index.min(self.lines.len().saturating_sub(1));
-        if let Some(focus) = Self::find_focusable_forward(&self.lines, index)
-            .or_else(|| Self::find_focusable_backward(&self.lines, index))
-        {
-            self.focus = focus;
-        }
-    }
-
-    fn first_focusable(&self) -> usize {
-        Self::find_focusable_forward(&self.lines, 0).unwrap_or(0)
-    }
-
-    fn last_focusable(&self) -> usize {
-        if self.lines.is_empty() {
-            return 0;
-        }
-        Self::find_focusable_backward(&self.lines, self.lines.len().saturating_sub(1)).unwrap_or(0)
-    }
-
-    fn ensure_focus_visible(&mut self, content_height: usize) {
-        if self.lines.is_empty() || content_height == 0 {
-            return;
-        }
-        if self.focus < self.scroll {
-            self.scroll = self.focus;
-        } else if self.focus >= self.scroll.saturating_add(content_height) {
-            self.scroll = self.focus.saturating_add(1).saturating_sub(content_height);
-        }
-        self.scroll = self.scroll.min(self.max_scroll(content_height));
-    }
-
-    fn move_focus(&mut self, delta: isize, content_height: usize) {
-        self.focus = focus_after_move(&self.lines, self.focus, delta);
-        self.ensure_focus_visible(content_height);
-    }
-
     fn scroll_view(&mut self, delta: isize, content_height: usize) {
         let max_scroll = self.max_scroll(content_height);
-        if delta >= 0 {
-            self.scroll = self.scroll.saturating_add(delta as usize).min(max_scroll);
+        let target = if delta >= 0 {
+            self.scroll.saturating_add(delta as usize)
         } else {
-            self.scroll = self.scroll.saturating_sub((-delta) as usize);
-        }
+            self.scroll.saturating_sub((-delta) as usize)
+        };
+        self.scroll = target.min(max_scroll);
+    }
 
-        if self.focus < self.scroll {
-            if let Some(focus) = Self::find_focusable_forward(&self.lines, self.scroll) {
-                self.focus = focus;
-            }
-        } else if self.focus >= self.scroll.saturating_add(content_height) {
-            if let Some(focus) = Self::find_focusable_backward(
-                &self.lines,
-                self.scroll.saturating_add(content_height.saturating_sub(1)),
-            ) {
-                self.focus = focus;
-            }
+    fn scroll_target(&self, line: usize, content_height: usize, center: bool) -> usize {
+        let max_scroll = self.max_scroll(content_height);
+        if center {
+            line.saturating_sub(content_height / 2).min(max_scroll)
+        } else {
+            line.min(max_scroll)
         }
     }
 
-    fn next_paragraph_line(&self) -> usize {
+    fn next_paragraph_target(&self, content_height: usize) -> usize {
         if self.lines.is_empty() {
             return 0;
         }
-        let mut index = self.focus.saturating_add(1);
+        let mut index = self.scroll.saturating_add(1);
         while index < self.lines.len() && !self.lines[index].is_blank() {
             index += 1;
         }
-        while index < self.lines.len() && !Self::is_focusable(&self.lines[index]) {
+        while index < self.lines.len()
+            && (self.lines[index].is_blank()
+                || matches!(
+                    self.lines[index].kind,
+                    LineKind::Graphic(_) | LineKind::Placeholder
+                ))
+        {
             index += 1;
         }
-        if index < self.lines.len() {
-            index
-        } else {
-            self.last_focusable()
-        }
+        self.scroll_target(
+            index.min(self.lines.len().saturating_sub(1)),
+            content_height,
+            false,
+        )
     }
 
-    fn previous_paragraph_line(&self) -> usize {
+    fn previous_paragraph_target(&self, content_height: usize) -> usize {
         if self.lines.is_empty() {
             return 0;
         }
-        let mut index = self.focus;
+        let mut index = self.scroll;
         while index > 0 && !self.lines[index - 1].is_blank() {
             index -= 1;
         }
@@ -516,52 +445,51 @@ impl<'a> App<'a> {
         while index > 0 && !self.lines[index - 1].is_blank() {
             index -= 1;
         }
-        Self::find_focusable_forward(&self.lines, index).unwrap_or(index)
+        self.scroll_target(index, content_height, false)
     }
 
-    fn next_heading_line(&self) -> Option<usize> {
+    fn next_heading_target(&self, content_height: usize) -> Option<usize> {
         self.lines
             .iter()
             .enumerate()
-            .skip(self.focus.saturating_add(1))
+            .skip(self.scroll.saturating_add(1))
             .find(|(_, line)| matches!(line.kind, LineKind::Heading(_)))
-            .map(|(index, _)| index)
+            .map(|(index, _)| self.scroll_target(index, content_height, false))
     }
 
-    fn previous_heading_line(&self) -> Option<usize> {
-        (0..self.focus)
+    fn previous_heading_target(&self, content_height: usize) -> Option<usize> {
+        (0..self.scroll)
             .rev()
             .find(|&index| matches!(self.lines[index].kind, LineKind::Heading(_)))
+            .map(|index| self.scroll_target(index, content_height, false))
     }
 
     fn push_jump_location(&mut self, location: usize) {
-        if location != self.focus {
+        if location != self.scroll {
             self.jump_back.push(location);
             self.jump_forward.clear();
         }
     }
 
     fn record_jump(&mut self, target: usize) {
-        if target == self.focus {
+        if target == self.scroll {
             return;
         }
-        self.push_jump_location(self.focus);
-        self.set_focus(target);
+        self.push_jump_location(self.scroll);
+        self.scroll = target;
     }
 
     fn jump_back(&mut self, content_height: usize) {
         if let Some(target) = self.jump_back.pop() {
-            self.jump_forward.push(self.focus);
-            self.set_focus(target);
-            self.ensure_focus_visible(content_height);
+            self.jump_forward.push(self.scroll);
+            self.scroll = target.min(self.max_scroll(content_height));
         }
     }
 
     fn jump_forward(&mut self, content_height: usize) {
         if let Some(target) = self.jump_forward.pop() {
-            self.jump_back.push(self.focus);
-            self.set_focus(target);
-            self.ensure_focus_visible(content_height);
+            self.jump_back.push(self.scroll);
+            self.scroll = target.min(self.max_scroll(content_height));
         }
     }
 
@@ -579,7 +507,7 @@ impl<'a> App<'a> {
                 }
             }
         }
-        let current_line = self.focus;
+        let current_line = self.scroll;
         self.toc.entries = entries;
         self.toc.index = self
             .toc
@@ -643,9 +571,8 @@ impl<'a> App<'a> {
         self.search.matches.clear();
         self.search.current = None;
         self.search.highlight = false;
-        self.search.saved_focus = self.focus;
         self.search.saved_scroll = self.scroll;
-        self.ensure_focus_visible(content_height);
+        self.scroll = self.scroll.min(self.max_scroll(content_height));
     }
 
     fn update_search(&mut self, content_height: usize) {
@@ -654,9 +581,10 @@ impl<'a> App<'a> {
             self.search.matches.clear();
             self.search.current = None;
             self.search.highlight = false;
-            self.set_focus(self.search.saved_focus);
-            self.scroll = self.search.saved_scroll;
-            self.ensure_focus_visible(content_height);
+            self.scroll = self
+                .search
+                .saved_scroll
+                .min(self.max_scroll(content_height));
             return;
         }
 
@@ -664,12 +592,14 @@ impl<'a> App<'a> {
         self.search.matcher = build_matcher(&self.search.query);
         self.refresh_search();
         if self.search.matches.is_empty() {
-            self.set_focus(self.search.saved_focus);
-            self.scroll = self.search.saved_scroll;
+            self.scroll = self
+                .search
+                .saved_scroll
+                .min(self.max_scroll(content_height));
             return;
         }
         self.search.highlight = true;
-        let index = choose_match(&self.search.matches, self.search.saved_focus, direction);
+        let index = choose_match(&self.search.matches, self.search.saved_scroll, direction);
         self.search_jump(index, content_height, false);
     }
 
@@ -677,13 +607,13 @@ impl<'a> App<'a> {
         let Some(match_ref) = self.search.matches.get(index).copied() else {
             return;
         };
+        let target = self.scroll_target(match_ref.line, content_height, true);
         if record {
-            self.record_jump(match_ref.line);
+            self.record_jump(target);
         } else {
-            self.set_focus(match_ref.line);
+            self.scroll = target;
         }
         self.search.current = Some(index);
-        self.center_focus(content_height);
     }
 
     fn search_step(&mut self, direction: Direction, content_height: usize) {
@@ -692,7 +622,7 @@ impl<'a> App<'a> {
         }
         let next = match self.search.current {
             Some(current) => step_index(&self.search.matches, current, direction),
-            None => choose_match(&self.search.matches, self.focus, direction),
+            None => choose_match(&self.search.matches, self.scroll, direction),
         };
         self.search_jump(next, content_height, true);
     }
@@ -704,16 +634,17 @@ impl<'a> App<'a> {
         self.search.matches.clear();
         self.search.current = None;
         self.search.highlight = false;
-        self.set_focus(self.search.saved_focus);
-        self.scroll = self.search.saved_scroll;
-        self.ensure_focus_visible(content_height);
+        self.scroll = self
+            .search
+            .saved_scroll
+            .min(self.max_scroll(content_height));
     }
 
     fn accept_search(&mut self) {
         self.search.active = false;
         self.search.highlight = !self.search.matches.is_empty();
-        if self.focus != self.search.saved_focus {
-            self.push_jump_location(self.search.saved_focus);
+        if self.scroll != self.search.saved_scroll {
+            self.push_jump_location(self.search.saved_scroll);
         }
     }
 
@@ -726,17 +657,6 @@ impl<'a> App<'a> {
         self.search.highlight = false;
     }
 
-    fn center_focus(&mut self, content_height: usize) {
-        if content_height == 0 {
-            return;
-        }
-        self.scroll = self
-            .focus
-            .saturating_sub(content_height / 2)
-            .min(self.max_scroll(content_height));
-        self.ensure_focus_visible(content_height);
-    }
-
     fn open_toc(&mut self) {
         if self.toc.entries.is_empty() {
             return;
@@ -746,7 +666,7 @@ impl<'a> App<'a> {
             .toc
             .entries
             .iter()
-            .position(|entry| entry.line >= self.focus)
+            .position(|entry| entry.line >= self.scroll)
             .unwrap_or_else(|| self.toc.entries.len().saturating_sub(1));
     }
 
@@ -762,8 +682,8 @@ impl<'a> App<'a> {
     fn toc_accept(&mut self, content_height: usize) {
         if let Some(entry) = self.toc.entries.get(self.toc.index).cloned() {
             self.toc.open = false;
-            self.record_jump(entry.line);
-            self.ensure_focus_visible(content_height);
+            let target = self.scroll_target(entry.line, content_height, false);
+            self.record_jump(target);
         }
     }
 
@@ -783,28 +703,23 @@ impl<'a> App<'a> {
         };
         self.selected_link = Some(next);
         let link = self.links[next].clone();
-        self.set_focus(link.line);
-        self.ensure_focus_visible(content_height);
+        self.scroll = self.scroll_target(link.line, content_height, true);
         self.status_message = Some(link.url);
     }
 
-    fn focus_link_url(&self) -> Option<&str> {
-        if let Some(index) = self.selected_link {
-            if let Some(link) = self.links.get(index) {
-                if link.line == self.focus {
-                    return Some(link.url.as_str());
-                }
-            }
+    fn selected_link_url(&self) -> Option<&str> {
+        if let Some(link) = self.selected_link.and_then(|index| self.links.get(index)) {
+            return Some(link.url.as_str());
         }
         self.links
             .iter()
-            .find(|link| link.line == self.focus)
+            .find(|link| link.line == self.scroll)
             .map(|link| link.url.as_str())
     }
 
-    fn open_focus_link(&mut self) -> Result<()> {
-        let Some(url) = self.focus_link_url().map(ToString::to_string) else {
-            self.status_message = Some("no link on this line".to_string());
+    fn open_link(&mut self) -> Result<()> {
+        let Some(url) = self.selected_link_url().map(ToString::to_string) else {
+            self.status_message = Some("no link on the top visible line".to_string());
             return Ok(());
         };
         self.status_message = Some(format!("opening {url}"));
@@ -1012,7 +927,7 @@ impl<'a> App<'a> {
             " {}  {}%  {}:{} ",
             name,
             percent.min(100),
-            self.focus.saturating_add(1),
+            self.scroll.saturating_add(1),
             self.lines.len()
         );
         if let Some(pending) = self.key_pending {
@@ -1085,17 +1000,17 @@ impl<'a> App<'a> {
             match key.code {
                 KeyCode::Char('d') => {
                     let step = (content_height / 2).max(HALF_PAGE_MIN);
-                    self.move_focus(step as isize, content_height);
+                    self.scroll_view(step as isize, content_height);
                 }
                 KeyCode::Char('u') => {
                     let step = (content_height / 2).max(HALF_PAGE_MIN);
-                    self.move_focus(-(step as isize), content_height);
+                    self.scroll_view(-(step as isize), content_height);
                 }
                 KeyCode::Char('f') => {
-                    self.move_focus(content_height as isize, content_height);
+                    self.scroll_view(content_height as isize, content_height);
                 }
                 KeyCode::Char('b') => {
-                    self.move_focus(-(content_height as isize), content_height);
+                    self.scroll_view(-(content_height as isize), content_height);
                 }
                 KeyCode::Char('e') => self.scroll_view(1, content_height),
                 KeyCode::Char('y') => self.scroll_view(-1, content_height),
@@ -1137,6 +1052,8 @@ impl<'a> App<'a> {
                 self.pending_since = Instant::now();
             }
             KeyCode::Char('z') => {
+                // Reserved for a future View/Select mode. Swallow the next key so
+                // muscle-memory `zt`/`zz`/`zb` cannot trigger another command.
                 self.key_pending = Some(Pending::Z);
                 self.pending_since = Instant::now();
             }
@@ -1148,42 +1065,41 @@ impl<'a> App<'a> {
                 self.key_pending = Some(Pending::PrevBracket);
                 self.pending_since = Instant::now();
             }
-            KeyCode::Char('j') | KeyCode::Down => self.move_focus(1, content_height),
-            KeyCode::Char('k') | KeyCode::Up => self.move_focus(-1, content_height),
+            KeyCode::Char('j') | KeyCode::Down => self.scroll_view(1, content_height),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll_view(-1, content_height),
             KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.move_focus(content_height as isize, content_height);
+                self.scroll_view(content_height as isize, content_height);
             }
             KeyCode::PageUp => {
-                self.move_focus(-(content_height as isize), content_height);
+                self.scroll_view(-(content_height as isize), content_height);
             }
             KeyCode::Char('G') | KeyCode::End => {
-                let target = self.last_focusable();
+                let target = self.max_scroll(content_height);
                 self.record_jump(target);
-                self.ensure_focus_visible(content_height);
             }
-            KeyCode::Home => {
-                let target = self.first_focusable();
+            KeyCode::Home => self.record_jump(0),
+            KeyCode::Char('H') => self.record_jump(0),
+            KeyCode::Char('M') => {
+                let target = self.max_scroll(content_height) / 2;
                 self.record_jump(target);
-                self.ensure_focus_visible(content_height);
             }
-            KeyCode::Char(c @ ('H' | 'M' | 'L')) => {
-                self.focus_visible(c, content_height);
+            KeyCode::Char('L') => {
+                let target = self.max_scroll(content_height);
+                self.record_jump(target);
             }
             KeyCode::Char('{') => {
-                let target = self.previous_paragraph_line();
+                let target = self.previous_paragraph_target(content_height);
                 self.record_jump(target);
-                self.ensure_focus_visible(content_height);
             }
             KeyCode::Char('}') => {
-                let target = self.next_paragraph_line();
+                let target = self.next_paragraph_target(content_height);
                 self.record_jump(target);
-                self.ensure_focus_visible(content_height);
             }
             KeyCode::Char('t') => self.open_toc(),
             KeyCode::Tab => self.cycle_link(Direction::Forward, content_height),
             KeyCode::BackTab => self.cycle_link(Direction::Backward, content_height),
             KeyCode::Enter | KeyCode::Char('o') => {
-                if let Err(error) = self.open_focus_link() {
+                if let Err(error) = self.open_link() {
                     self.status_message = Some(format!("open failed: {error:#}"));
                 }
             }
@@ -1252,10 +1168,9 @@ impl<'a> App<'a> {
     fn handle_pending(&mut self, pending: Pending, key: KeyEvent, content_height: usize) -> bool {
         self.status_message = None;
         match (pending, key.code) {
+            (Pending::Z, _) => true,
             (Pending::G, KeyCode::Char('g')) => {
-                let target = self.first_focusable();
-                self.record_jump(target);
-                self.ensure_focus_visible(content_height);
+                self.record_jump(0);
                 true
             }
             (Pending::G, KeyCode::Char('?')) => {
@@ -1263,26 +1178,20 @@ impl<'a> App<'a> {
                 true
             }
             (Pending::G, KeyCode::Char('x')) => {
-                if let Err(error) = self.open_focus_link() {
+                if let Err(error) = self.open_link() {
                     self.status_message = Some(format!("open failed: {error:#}"));
                 }
                 true
             }
-            (Pending::Z, KeyCode::Char(character @ ('t' | 'z' | 'b'))) => {
-                self.place_focus(character, content_height);
-                true
-            }
             (Pending::NextBracket, KeyCode::Char('h')) => {
-                if let Some(target) = self.next_heading_line() {
+                if let Some(target) = self.next_heading_target(content_height) {
                     self.record_jump(target);
-                    self.ensure_focus_visible(content_height);
                 }
                 true
             }
             (Pending::PrevBracket, KeyCode::Char('h')) => {
-                if let Some(target) = self.previous_heading_line() {
+                if let Some(target) = self.previous_heading_target(content_height) {
                     self.record_jump(target);
-                    self.ensure_focus_visible(content_height);
                 }
                 true
             }
@@ -1296,43 +1205,6 @@ impl<'a> App<'a> {
             }
             _ => false,
         }
-    }
-
-    fn focus_visible(&mut self, position: char, content_height: usize) {
-        if self.lines.is_empty() || content_height == 0 {
-            return;
-        }
-        let start = self.scroll;
-        let middle = start.saturating_add(content_height / 2);
-        let end = start
-            .saturating_add(content_height)
-            .saturating_sub(1)
-            .min(self.lines.len().saturating_sub(1));
-        let target = match position {
-            'H' => Self::find_focusable_forward(&self.lines, start),
-            'M' => Self::find_focusable_forward(&self.lines, middle)
-                .or_else(|| Self::find_focusable_backward(&self.lines, middle)),
-            'L' => Self::find_focusable_backward(&self.lines, end),
-            _ => None,
-        };
-        if let Some(target) = target {
-            self.record_jump(target);
-            self.ensure_focus_visible(content_height);
-        }
-    }
-
-    fn place_focus(&mut self, position: char, content_height: usize) {
-        if content_height == 0 {
-            return;
-        }
-        let target = match position {
-            't' => self.focus,
-            'z' => self.focus.saturating_sub(content_height / 2),
-            'b' => self.focus.saturating_sub(content_height.saturating_sub(1)),
-            _ => return,
-        };
-        self.scroll = target.min(self.max_scroll(content_height));
-        self.ensure_focus_visible(content_height);
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, rows: u16) -> bool {
@@ -1352,16 +1224,15 @@ impl<'a> App<'a> {
                     .scroll
                     .saturating_add(usize::from(mouse.row))
                     .min(self.lines.len().saturating_sub(1));
-                self.record_jump(target);
-                self.set_focus(target);
-                self.ensure_focus_visible(content_height);
-                if let Some(index) = self.links.iter().position(|link| link.line == self.focus) {
+                if let Some(index) = self.links.iter().position(|link| link.line == target) {
                     self.selected_link = Some(index);
-                    if let Err(error) = self.open_focus_link() {
+                    if let Err(error) = self.open_link() {
                         self.status_message = Some(format!("open failed: {error:#}"));
                     }
+                    true
+                } else {
+                    false
                 }
-                true
             }
             _ => false,
         }
@@ -1372,20 +1243,6 @@ fn viewport_image_rows(config_max: usize, rows: u16) -> usize {
     let content_height = usize::from(rows.saturating_sub(1)).max(1);
     let viewport_cap = (content_height * 3 / 5).max(1);
     config_max.min(viewport_cap).max(1)
-}
-
-fn focus_after_move(lines: &[Line], from: usize, delta: isize) -> usize {
-    let target = if delta >= 0 {
-        from.saturating_add(delta as usize)
-    } else {
-        from.saturating_sub((-delta) as usize)
-    };
-    let found = if delta >= 0 {
-        App::find_focusable_forward(lines, target)
-    } else {
-        App::find_focusable_backward(lines, target)
-    };
-    found.unwrap_or(from)
 }
 
 fn pending_label(pending: Pending) -> &'static str {
@@ -1428,15 +1285,15 @@ fn compute_matches(lines: &[Line], matcher: &Regex) -> Vec<Match> {
     matches
 }
 
-fn choose_match(matches: &[Match], focus: usize, direction: Direction) -> usize {
+fn choose_match(matches: &[Match], anchor: usize, direction: Direction) -> usize {
     match direction {
         Direction::Forward => matches
             .iter()
-            .position(|match_ref| match_ref.line >= focus)
+            .position(|match_ref| match_ref.line >= anchor)
             .unwrap_or(0),
         Direction::Backward => matches
             .iter()
-            .rposition(|match_ref| match_ref.line <= focus)
+            .rposition(|match_ref| match_ref.line <= anchor)
             .unwrap_or_else(|| matches.len().saturating_sub(1)),
     }
 }
@@ -1590,15 +1447,14 @@ fn cell_metrics() -> (u32, u32) {
 }
 
 const HELP_LINES: &[&str] = &[
-    "mdr — reader help",
+    "mdr — read mode help",
     "",
-    "j / k, arrows    focus one line",
+    "j / k, arrows    scroll one line",
     "Ctrl-d / Ctrl-u  half page",
     "Ctrl-f / Ctrl-b  page",
     "Ctrl-e / Ctrl-y  scroll one line",
-    "gg / G           first / last line",
-    "H / M / L        viewport top/middle/bottom",
-    "zt / zz / zb     focus to top/center/bottom",
+    "gg / G           top / bottom",
+    "H / M / L        document top/middle/bottom",
     "{ / }            previous / next paragraph",
     "]h / [h          next / previous heading",
     "/ / ?            search forward / backward",
@@ -1758,7 +1614,7 @@ fn truncate_to_width(text: &str, width: usize) -> String {
 mod tests {
     use super::{
         Direction, Highlight, Match, apply_highlights, build_matcher, choose_match,
-        compute_matches, crop_rect, focus_after_move, open_url, step_index, viewport_image_rows,
+        compute_matches, crop_rect, open_url, step_index, viewport_image_rows,
     };
     use crate::{
         image::ImageAsset,
@@ -1859,19 +1715,6 @@ mod tests {
         assert_eq!(highlighted.spans[1].text, "b");
         assert!(highlighted.spans[1].style.bold);
         assert_eq!(highlighted.spans[2].text, "c");
-    }
-
-    #[test]
-    fn focus_moves_backward_across_blank_lines() {
-        let lines = vec![
-            line("a"),
-            Line::blank(),
-            line("b"),
-            Line::blank(),
-            line("c"),
-        ];
-        assert_eq!(focus_after_move(&lines, 2, -1), 0);
-        assert_eq!(focus_after_move(&lines, 2, 1), 4);
     }
 
     #[test]

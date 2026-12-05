@@ -17,7 +17,7 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 
 ## Current behavior
 
-- `mdr file.md` opens an Nvim-style reader with a focus line, motions, search,
+- `mdr file.md` opens a scroll-only read mode with Nvim-style motions, search,
   TOC, and scrollable help.
 - `cat file.md | mdr` reads the document from stdin and keys from `/dev/tty`.
 - `mdr --print file.md` writes styled text on a TTY and plain text when piped.
@@ -88,13 +88,12 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 
 | Key | Action |
 | --- | --- |
-| `j` / `k`, arrows | Focus one line down / up |
-| `Ctrl-d` / `Ctrl-u` | Half page down / up |
-| `Ctrl-f` / `Ctrl-b` | Page down / up |
-| `Ctrl-e` / `Ctrl-y` | Scroll one line without moving focus |
-| `gg` / `G` | First / last line |
-| `H` / `M` / `L` | Focus viewport top / middle / bottom |
-| `zt` / `zz` / `zb` | Put focus at top / center / bottom |
+| `j` / `k`, arrows | Scroll down / up one line |
+| `Ctrl-d` / `Ctrl-u` | Scroll half page down / up |
+| `Ctrl-f` / `Ctrl-b` | Scroll page down / up |
+| `Ctrl-e` / `Ctrl-y` | Scroll one line (aliases) |
+| `gg` / `G` | Document top / bottom |
+| `H` / `M` / `L` | Document top / middle / bottom |
 | `{` / `}` | Previous / next paragraph |
 | `]h` / `[h` | Next / previous heading |
 | `/` / `?` | Search forward / backward |
@@ -102,14 +101,14 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 | `Esc` | Clear search, selection, or close an overlay |
 | `t` | Table of contents |
 | `Tab` / `Shift-Tab` | Cycle links |
-| `Enter` / `o` / `gx` | Open the link on the focus line |
+| `Enter` / `o` / `gx` | Open selected link, or first link on the top visible line |
 | `]l` / `[l` | Next / previous link |
 | `Ctrl-o` / `Ctrl-i` | Jump back / forward |
 | `F1` / `g?` | Help |
 | `q` / `Ctrl-C` | Quit |
 
-Mouse wheel scrolls; clicking a line focuses it and opens a link on that line.
-Navigation uses an internal focus line without a document cursor highlight.
+Mouse wheel scrolls; clicking a link opens it. Read mode is scroll-only and has
+no cursor or focus-line highlight.
 
 ## Development
 
