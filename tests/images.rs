@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use mdr_cli::{
     doc::parse,
-    image::{RemoteConfig, prepare},
+    image::{MermaidOptions, RemoteConfig, prepare},
 };
 use tempfile::tempdir;
 
@@ -26,7 +26,13 @@ fn prepares_a_local_png_next_to_the_document() {
     .expect("write fixture");
 
     let document = parse("![Pixel](pixel.png)\n");
-    let prepared = prepare(&document, Some(dir.path()), true, &offline());
+    let prepared = prepare(
+        &document,
+        Some(dir.path()),
+        true,
+        &offline(),
+        &MermaidOptions::default(),
+    );
     let asset = prepared.images.get("pixel.png").expect("image loaded");
 
     assert_eq!((asset.pixel_width, asset.pixel_height), (16, 16));
@@ -46,7 +52,13 @@ fn prepares_a_local_svg() {
     .expect("write fixture");
 
     let document = parse("![Icon](icon.svg)\n");
-    let prepared = prepare(&document, Some(dir.path()), true, &offline());
+    let prepared = prepare(
+        &document,
+        Some(dir.path()),
+        true,
+        &offline(),
+        &MermaidOptions::default(),
+    );
     let asset = prepared.images.get("icon.svg").expect("image loaded");
 
     assert!(!asset.png.is_empty());
@@ -56,7 +68,13 @@ fn prepares_a_local_svg() {
 #[test]
 fn missing_and_offline_remote_images_are_skipped() {
     let document = parse("![Remote](https://example.com/a.png)\n\n![Missing](nope.png)\n");
-    let prepared = prepare(&document, Some(Path::new(".")), true, &offline());
+    let prepared = prepare(
+        &document,
+        Some(Path::new(".")),
+        true,
+        &offline(),
+        &MermaidOptions::default(),
+    );
     assert!(prepared.images.is_empty());
     assert!(prepared.pending.is_empty());
     assert!(prepared.receiver.is_none());
@@ -72,8 +90,14 @@ fn images_are_disabled_when_requested() {
     .expect("write fixture");
     let document = parse("![Pixel](pixel.png)\n");
     assert!(
-        prepare(&document, Some(dir.path()), false, &offline())
-            .images
-            .is_empty()
+        prepare(
+            &document,
+            Some(dir.path()),
+            false,
+            &offline(),
+            &MermaidOptions::default(),
+        )
+        .images
+        .is_empty()
     );
 }

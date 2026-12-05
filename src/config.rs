@@ -72,7 +72,6 @@ impl Default for ImagesConfig {
     }
 }
 
-#[allow(dead_code)] // Consumed by the Mermaid milestone.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct MermaidConfig {

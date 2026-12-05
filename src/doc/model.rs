@@ -30,6 +30,9 @@ pub enum Block {
         language: Option<String>,
         code: String,
     },
+    Mermaid {
+        code: String,
+    },
     Table {
         alignments: Vec<TableAlign>,
         header: Vec<Vec<Inline>>,

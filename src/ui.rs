@@ -26,7 +26,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::Document,
-    image::{CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap, PreparedImages, RemoteResult},
+    image::{
+        CELL_HEIGHT, CELL_WIDTH, ImageAsset, ImageMap, MermaidMap, MermaidResult, MermaidState,
+        PreparedImages, RemoteResult,
+    },
     kitty::{self, Registry, SourceRect},
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind, Span, TextStyle},
     render::paint,
@@ -139,6 +142,8 @@ struct App<'a> {
     image_by_id: HashMap<u32, Arc<ImageAsset>>,
     pending: HashSet<String>,
     remote_rx: Option<Receiver<RemoteResult>>,
+    mermaid: MermaidMap,
+    mermaid_rx: Option<Receiver<MermaidResult>>,
     failed_images: usize,
     theme: &'a Theme,
     name: String,
@@ -185,6 +190,8 @@ impl<'a> App<'a> {
             images,
             pending,
             receiver,
+            mermaid,
+            mermaid_receiver,
         } = prepared;
         let image_by_id = images
             .values()
@@ -196,6 +203,8 @@ impl<'a> App<'a> {
             image_by_id,
             pending,
             remote_rx: receiver,
+            mermaid,
+            mermaid_rx: mermaid_receiver,
             failed_images: 0,
             theme,
             name: name.to_string(),
@@ -238,6 +247,10 @@ impl<'a> App<'a> {
                 dirty = true;
             }
             if self.drain_remote() {
+                self.reflow(self.screen_width, rows);
+                dirty = true;
+            }
+            if self.drain_mermaid() {
                 self.reflow(self.screen_width, rows);
                 dirty = true;
             }
@@ -305,6 +318,7 @@ impl<'a> App<'a> {
                 graphics: self.graphics,
                 images: Some(&self.images),
                 pending: Some(&self.pending),
+                mermaid: Some(&self.mermaid),
                 max_image_rows: viewport_image_rows(self.max_image_rows, rows),
                 cell_width: self.cell_width,
                 cell_height: self.cell_height,
@@ -366,6 +380,48 @@ impl<'a> App<'a> {
             self.apply_remote(result);
         }
         changed
+    }
+
+    fn drain_mermaid(&mut self) -> bool {
+        let mut results = Vec::new();
+        let mut disconnected = false;
+        if let Some(receiver) = &self.mermaid_rx {
+            loop {
+                match receiver.try_recv() {
+                    Ok(result) => results.push(result),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.mermaid_rx = None;
+        }
+
+        let changed = !results.is_empty();
+        for result in results {
+            self.apply_mermaid(result);
+        }
+        changed
+    }
+
+    fn apply_mermaid(&mut self, result: MermaidResult) {
+        match result.result {
+            Ok(asset) => {
+                let id = asset.id;
+                let key = asset.source.clone();
+                let asset = Arc::new(asset);
+                self.images.insert(key.clone(), Arc::clone(&asset));
+                self.image_by_id.insert(id, asset);
+                self.mermaid.insert(key, MermaidState::Ready);
+            }
+            Err(error) => {
+                self.mermaid.insert(result.key, MermaidState::Failed(error));
+            }
+        }
     }
 
     fn apply_remote(&mut self, result: RemoteResult) {
@@ -951,6 +1007,14 @@ impl<'a> App<'a> {
         }
         if self.failed_images > 0 {
             status.push_str(&format!("{} image failed  ", self.failed_images));
+        }
+        let mermaid_pending = self
+            .mermaid
+            .values()
+            .filter(|state| matches!(state, MermaidState::Pending))
+            .count();
+        if mermaid_pending > 0 {
+            status.push_str(&format!("{mermaid_pending} diagram rendering  "));
         }
         if self.images_enabled && !self.graphics {
             status.push_str("images: text only  ");

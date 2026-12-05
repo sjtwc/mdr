@@ -54,7 +54,31 @@ pub fn run() -> Result<()> {
                 cache_dir: image::default_cache_dir(),
                 cache_max_bytes: config.images.cache_mb.saturating_mul(1024 * 1024),
             };
-            let prepared = image::prepare(&document, base_dir, graphics, &remote_config);
+            let mermaid_command = if graphics && config.images.enabled {
+                let env_command = std::env::var("MDR_MERMAID_CMD").ok();
+                image::mermaid::resolve_command(
+                    config.mermaid.mode,
+                    &config.mermaid.cmd,
+                    env_command.as_deref(),
+                )
+            } else {
+                None
+            };
+            let mermaid_options = image::MermaidOptions {
+                command: mermaid_command,
+                cache_dir: image::default_cache_dir(),
+                cache_max_bytes: config.images.cache_mb.saturating_mul(1024 * 1024),
+                timeout: Duration::from_secs(20),
+                dark: theme.dark,
+                max_pixels: config.images.max_pixels,
+            };
+            let prepared = image::prepare(
+                &document,
+                base_dir,
+                graphics,
+                &remote_config,
+                &mermaid_options,
+            );
             let max_image_rows = usize::from(config.images.max_image_height).max(1);
             match ui::run_tui(
                 &document,
@@ -101,6 +125,7 @@ fn write_stream(input: &DocumentInput, config: &Config, styled: bool) -> Result<
             graphics: false,
             images: None,
             pending: None,
+            mermaid: None,
             max_image_rows: usize::from(config.images.max_image_height).max(1),
             cell_width: image::CELL_WIDTH,
             cell_height: image::CELL_HEIGHT,

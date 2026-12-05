@@ -9,7 +9,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
     doc::model::{Block, CalloutKind, Document, Inline, ListItem, TableAlign, plain_text},
-    image::{self, ImageAsset, ImageMap},
+    image::{
+        self, ImageAsset, ImageMap,
+        mermaid::{MermaidMap, MermaidState},
+    },
     theme::{Rgb, Theme},
 };
 
@@ -152,6 +155,7 @@ pub struct LayoutOptions<'a> {
     pub graphics: bool,
     pub images: Option<&'a ImageMap>,
     pub pending: Option<&'a HashSet<String>>,
+    pub mermaid: Option<&'a MermaidMap>,
     pub max_image_rows: usize,
     pub cell_width: u32,
     pub cell_height: u32,
@@ -235,16 +239,9 @@ impl<'a> Layout<'a> {
                 self.callout(*kind, title, blocks, depth);
             }
             Block::Code { language, code } => {
-                let lines = code_lines(
-                    &self.highlighter,
-                    self.options.theme,
-                    self.width,
-                    language.as_deref(),
-                    code,
-                );
-                self.out.extend(lines);
-                self.push_blank();
+                self.code_block(language.as_deref(), code);
             }
+            Block::Mermaid { code } => self.mermaid_block(code),
             Block::Table {
                 alignments,
                 header,
@@ -438,14 +435,62 @@ impl<'a> Layout<'a> {
         self.push_blank();
     }
 
+    fn code_block(&mut self, language: Option<&str>, code: &str) {
+        let lines = code_lines(
+            &self.highlighter,
+            self.options.theme,
+            self.width,
+            language,
+            code,
+        );
+        self.out.extend(lines);
+        self.push_blank();
+    }
+
+    fn mermaid_block(&mut self, code: &str) {
+        let key = image::mermaid::key(code, self.options.theme.dark);
+        let state = self.options.mermaid.and_then(|map| map.get(&key));
+        match state {
+            Some(MermaidState::Pending) => {
+                self.placeholder_box("rendering mermaid diagram…", 6);
+            }
+            Some(MermaidState::Ready) => {
+                if let Some(asset) = self.options.images.and_then(|images| images.get(&key)) {
+                    self.graphic(asset, "mermaid diagram");
+                } else {
+                    self.code_block(Some("mermaid"), code);
+                }
+            }
+            Some(MermaidState::Failed(reason)) => {
+                self.code_block(Some("mermaid"), code);
+                let note = sanitize(&format!("[Mermaid render failed: {reason}]"));
+                let note = truncate_text(&note, self.width);
+                self.out.push(Line::new(
+                    vec![Span::new(note, self.muted_style())],
+                    LineKind::Normal,
+                    1,
+                ));
+                self.push_blank();
+            }
+            None => self.code_block(Some("mermaid"), code),
+        }
+    }
+
     fn placeholder_image(&mut self, alt: &str, src: &str) {
+        let label = if alt.is_empty() { src } else { alt };
+        self.placeholder_box(
+            &format!("loading image… {label}"),
+            self.options.max_image_rows.clamp(3, 6),
+        );
+    }
+
+    fn placeholder_box(&mut self, label: &str, rows: usize) {
         let columns = self.width.clamp(10, 80);
-        let rows = self.options.max_image_rows.clamp(3, 6);
+        let rows = rows.clamp(3, 6);
         let left = self.width.saturating_sub(columns) / 2;
         let inner = columns.saturating_sub(2);
 
-        let label = if alt.is_empty() { src } else { alt };
-        let label = sanitize(&format!("loading image… {label}"));
+        let label = sanitize(label);
         let label = truncate_text(&label, inner);
         let label_width = UnicodeWidthStr::width(label.as_str());
         let label_left = inner.saturating_sub(label_width) / 2;
@@ -1181,7 +1226,7 @@ mod tests {
     use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
     use crate::{
         doc::parse,
-        image::{ImageAsset, ImageMap},
+        image::{ImageAsset, ImageMap, MermaidMap, MermaidState, mermaid},
         theme::Theme,
     };
 
@@ -1193,6 +1238,7 @@ mod tests {
             graphics: false,
             images: None,
             pending: None,
+            mermaid: None,
             max_image_rows: 30,
             cell_width: 8,
             cell_height: 17,
@@ -1270,6 +1316,7 @@ mod tests {
                 graphics: true,
                 images: None,
                 pending: Some(&pending),
+                mermaid: None,
                 max_image_rows: 30,
                 cell_width: 8,
                 cell_height: 17,
@@ -1299,6 +1346,76 @@ mod tests {
     }
 
     #[test]
+    fn mermaid_pending_uses_a_placeholder_and_failure_falls_back_to_code() {
+        let document = parse("```mermaid\ngraph TD; A-->B;\n```\n\nAfter\n");
+        let theme = Theme::dark();
+        let source = "graph TD; A-->B;";
+        let mermaid_key = mermaid::key(source, true);
+        let mut states = MermaidMap::new();
+        states.insert(mermaid_key.clone(), MermaidState::Pending);
+
+        let render = layout(
+            &document,
+            &LayoutOptions {
+                width: 60,
+                text_sizing: false,
+                images_enabled: true,
+                graphics: true,
+                images: None,
+                pending: None,
+                mermaid: Some(&states),
+                max_image_rows: 30,
+                cell_width: 8,
+                cell_height: 17,
+                styled: true,
+                theme: &theme,
+            },
+        );
+        assert!(
+            render
+                .lines
+                .iter()
+                .any(|line| line.plain_text().contains("rendering mermaid"))
+        );
+        assert!(
+            render
+                .lines
+                .iter()
+                .any(|line| matches!(line.kind, LineKind::Placeholder))
+        );
+
+        states.insert(
+            mermaid_key,
+            MermaidState::Failed("renderer failed".to_string()),
+        );
+        let render = layout(
+            &document,
+            &LayoutOptions {
+                width: 60,
+                text_sizing: false,
+                images_enabled: true,
+                graphics: true,
+                images: None,
+                pending: None,
+                mermaid: Some(&states),
+                max_image_rows: 30,
+                cell_width: 8,
+                cell_height: 17,
+                styled: true,
+                theme: &theme,
+            },
+        );
+        let text: String = render
+            .lines
+            .iter()
+            .map(|line| line.plain_text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("graph TD"));
+        assert!(text.contains("Mermaid render failed"));
+    }
+
+    #[test]
     fn graphics_reserve_rows_and_keep_the_caption() {
         let document = parse("![Diagram](pic.png)\n\nAfter\n");
         let theme = Theme::dark();
@@ -1323,6 +1440,7 @@ mod tests {
                 graphics: true,
                 images: Some(&images),
                 pending: None,
+                mermaid: None,
                 max_image_rows: 30,
                 cell_width: 8,
                 cell_height: 17,

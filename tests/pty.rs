@@ -4,6 +4,7 @@
 use std::{
     fs,
     io::{Read, Write},
+    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -636,4 +637,101 @@ fn ghostty_uses_styled_heading_fallback() {
         !text.contains("]66;"),
         "Ghostty should not receive automatic OSC 66: {text:?}"
     );
+}
+
+#[test]
+fn tui_renders_mermaid_diagram() {
+    let dir = tempdir().expect("temp dir");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pixel.png");
+    let renderer = dir.path().join("fake-mermaid.sh");
+    fs::write(
+        &renderer,
+        format!(
+            "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\ncp '{}' \"$out\"\n",
+            fixture.display()
+        ),
+    )
+    .expect("write renderer");
+    fs::set_permissions(&renderer, fs::Permissions::from_mode(0o755)).expect("chmod renderer");
+    let document_path = dir.path().join("diagram.md");
+    fs::write(
+        &document_path,
+        "# Diagram\n\n```mermaid\ngraph TD; A-->B;\n```\n\nAfter.\n",
+    )
+    .expect("write document");
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("open pty");
+
+    let binary = env!("CARGO_BIN_EXE_mdr");
+    let mut command = CommandBuilder::new(binary);
+    command.arg(&document_path);
+    command.env("MDR_GRAPHICS", "1");
+    command.env("MDR_TEXT_SIZING", "off");
+    command.env("MDR_MERMAID_CMD", &renderer);
+    command.env("TERM", "xterm-kitty");
+    command.env("TERM_PROGRAM", "kitty");
+    command.env_remove("TMUX");
+    command.env_remove("STY");
+
+    let mut child = pair.slave.spawn_command(command).expect("spawn mdr");
+    drop(pair.slave);
+
+    let mut writer = pair.master.take_writer().expect("pty writer");
+    let mut reader = pair.master.try_clone_reader().expect("pty reader");
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let reader_captured = Arc::clone(&captured);
+    let reader_thread = thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => reader_captured
+                    .lock()
+                    .expect("capture lock")
+                    .extend_from_slice(&buffer[..count]),
+            }
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut saw_graphic = false;
+    while Instant::now() < deadline {
+        let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+        if text.contains("a=t,f=100") && text.contains("a=p,i=") {
+            saw_graphic = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    writer.write_all(b"q").expect("quit");
+    writer.flush().expect("flush quit");
+    drop(writer);
+
+    let mut exited = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if child.try_wait().expect("wait for mdr").is_some() {
+            exited = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !exited {
+        let _ = child.kill();
+    }
+    let _ = reader_thread.join();
+
+    let text = String::from_utf8_lossy(&captured.lock().expect("capture lock")).to_string();
+    assert!(saw_graphic, "Mermaid diagram was not placed: {text:?}");
+    assert!(exited, "reader did not exit after q");
+    assert!(!text.contains("image failed"), "diagram reported failure");
 }

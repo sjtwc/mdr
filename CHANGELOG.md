@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mermaid fenced blocks render in a background worker with a compact placeholder
+  and anchored reflow.
+- `mmdc` auto-detection, `--mermaid=on` npx fallback, `--mermaid=off` code-block
+  fallback, and `MDR_MERMAID_CMD` override.
+- Mermaid PNG cache under `$XDG_CACHE_HOME/mdr/mermaid`, keyed by source and theme.
+- Render failures restore the source code block with a muted error note.
+
 ### Changed
 
 - Read mode is now scroll-only: `j`/`k` and the other navigation keys move the
