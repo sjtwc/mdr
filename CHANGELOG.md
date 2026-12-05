@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A right-hand contents sidebar appears on terminals at least 100 columns wide.
+  `Ctrl-l`/`Ctrl-h` switch focus, `j`/`k` and `Enter` navigate headings, and
+  `t` toggles the pane while narrow terminals keep the modal TOC.
+- Sidebar mouse support: the wheel scrolls the outline and clicking an entry
+  jumps to that heading.
 - File and local-image changes reload in place with a 400 ms poll and 250 ms
   debounce, preserving the visible scroll anchor.
 - `r` forces a reload; `--no-watch` and `watch = false` disable automatic watching.

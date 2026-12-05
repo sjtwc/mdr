@@ -125,7 +125,7 @@ restore cursor-relative motions.
 | `theme` | dark/light palettes and automatic detection |
 | `kitty` | pure protocol encoder, environment probing, image registry |
 | `image` | local/remote resolution, decode, SVG, Mermaid, cache, PNG encoding |
-| `ui` | event loop, focus, Nvim keymap, search, TOC, links, reload, graphics placement, cleanup |
+| `ui` | event loop, focus, Nvim keymap, search, TOC, sidebar, links, reload, graphics placement, cleanup |
 | `watch` | poll-based file fingerprints and reload debounce |
 | `headless` (planned) | plain text and captions |
 
@@ -214,6 +214,21 @@ theme, and pruned by the configured cache size. Failures restore the source code
 block and add a muted error note. The same pixel limits and prescaling rules apply
 as other images.
 
+## Sidebar
+
+On terminals at least 100 columns wide, the reader reserves a 28-column contents
+pane on the right. It lists headings with indentation and marks the heading at the
+current scroll position. `Ctrl-l` focuses it and `Ctrl-h` returns to the document;
+while focused, `j`/`k`, paging, `gg`/`G`, and `Enter` navigate, with `Enter`
+jumping and returning focus. `t` toggles the pane on wide terminals; narrow
+terminals keep the modal TOC.
+
+The article width and left offset come from the remaining area, so images and
+OSC 66 headings stay left of the separator. The sidebar is painted directly with
+cursor moves and styles rather than through a cell buffer; the document renderer
+stays line-based. Mouse wheel over the pane scrolls the outline, and clicking an
+entry jumps to it.
+
 ## Watch and reload
 
 Local files reload in place when the document or a referenced local image changes.
@@ -257,9 +272,9 @@ highlight splitting, Mermaid fallback states, and watch fingerprints/debounce ar
 unit-tested. Remote fetching is tested against a local HTTP server, including
 content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
 ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
-startup, piped stdin, help, search, TOC, scroll navigation, resize anchoring,
-Mermaid rendering, graphics transmission/cleanup, SIGINT/SIGTERM restoration, and
-live reload use PTY tests. The graphics tests force `MDR_GRAPHICS=1` and check
+startup, piped stdin, help, search, TOC, sidebar focus/jump/resize, scroll
+navigation, resize anchoring, Mermaid rendering, graphics transmission/cleanup,
+SIGINT/SIGTERM restoration, and live reload use PTY tests. The graphics tests force `MDR_GRAPHICS=1` and check
 transmit, place, delete, and that scrolling does not retransmit. CLI tests cover
 missing paths, invalid configuration, broken pipes, and empty input. Real
 Kitty/Ghostty rendering remains a manual matrix.

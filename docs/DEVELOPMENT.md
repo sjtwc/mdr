@@ -55,8 +55,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
 - `src/kitty/` — pure graphics encoder, environment probing, session registry.
 - `src/image/` — local/remote image resolution, decode, SVG rasterization,
   Mermaid rendering, prescale, disk cache, and background fetching.
-- `src/ui.rs` — focus line, Nvim keymap, search, TOC, links, reload, graphics
-  placement, cleanup.
+- `src/ui.rs` — focus line, Nvim keymap, search, TOC, contents sidebar, links,
+  reload, graphics placement, cleanup.
 - `src/watch.rs` — poll-based file fingerprints and reload debounce.
 - `src/term.rs` — raw mode, alternate screen, panic/signal cleanup.
 
@@ -67,7 +67,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md). Current modules:
   `cargo insta review`. Snapshots cover plain, styled, text-sized, and narrow
   layouts.
 - PTY tests use `portable-pty` and live in `tests/pty.rs`; they cover scrolling,
-  resize anchoring, signals, live reload, graphics, search, and Mermaid.
+  resize anchoring, signals, live reload, sidebar focus/jumps, graphics, search,
+  and Mermaid.
 - Real Kitty rendering is a manual check; CI has no terminal emulator.
 
 Before touching the renderer or Kitty transport, read the invariants in

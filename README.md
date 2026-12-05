@@ -39,6 +39,9 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
   and fall back to the source code block on failure.
 - File and local-image changes reload in place, preserving the visible anchor;
   `r` forces a reload and `--no-watch` disables automatic watching.
+- A right-hand contents sidebar appears on terminals at least 100 columns wide,
+  with `Ctrl-l`/`Ctrl-h` focus switching and heading jumps. Narrow terminals keep
+  the modal TOC.
 
 ## Planned features
 
@@ -115,12 +118,15 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 | `Enter` / `o` / `gx` | Open selected link, or first link on the top visible line |
 | `]l` / `[l` | Next / previous link |
 | `Ctrl-o` / `Ctrl-i` | Jump back / forward |
+| `Ctrl-l` / `Ctrl-h` | Focus the sidebar / document |
 | `r` | Reload the file |
 | `F1` / `g?` | Help |
 | `q` / `Ctrl-C` | Quit |
 
-Mouse wheel scrolls; clicking a link opens it. Read mode is scroll-only and has
-no cursor or focus-line highlight.
+Mouse wheel scrolls the document, or the sidebar when the pointer is over it;
+clicking a link opens it and clicking a heading in the sidebar jumps there. Read
+mode is scroll-only and has no cursor or focus-line highlight; the sidebar has its
+own selection only while focused.
 
 ## Development
 
