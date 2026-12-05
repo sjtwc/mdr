@@ -146,6 +146,19 @@ Release automation is live:
 5. `dist` builds four targets, attaches tarballs, checksums, the shell installer,
    and build-provenance attestations to the GitHub Release.
 
+Release PRs are batched on purpose. Do not merge them after every feature, docs,
+test, or dependency change; merge when a milestone or a meaningful user-visible
+batch is ready. Smaller commits ride along with the next batch.
+
+Install docs use `cargo install mdr-cli` and the
+`/releases/latest/download/mdr-cli-installer.sh` URL so a release does not need a
+separate README bump PR. Keep prerelease versions out of the README unless they
+are the only available release.
+
+Use `release-plz set-version <version>` when the computed version is not the one
+you want, including graduating a prerelease line to a stable release. Review the
+resulting changelog before merging.
+
 Configuration lives in `release-plz.toml` and `dist-workspace.toml`. The generated
 release workflow is `.github/workflows/release.yml`; do not hand-edit it unless you
 also update `dist-workspace.toml` and regenerate.
