@@ -20,6 +20,10 @@ path = "src/lib.rs"
 name = "mdr"
 path = "src/main.rs"
 
+[[bench]]
+name = "render"
+harness = false
+
 [dependencies]
 anyhow = "1.0.105"
 base64 = "0.23"

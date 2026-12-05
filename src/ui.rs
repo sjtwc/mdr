@@ -340,9 +340,15 @@ impl<'a> App<'a> {
     }
 
     fn find_line(&self, anchor: &str) -> Option<usize> {
+        // Reflow can move the anchor when wrapping changes. Prefer the match
+        // closest to the previous scroll position so duplicate lines above the
+        // viewport cannot pull the reader backwards.
         self.lines
             .iter()
-            .position(|line| line.plain_text().starts_with(anchor))
+            .enumerate()
+            .filter(|(_, line)| line.plain_text().starts_with(anchor))
+            .min_by_key(|(index, _)| index.abs_diff(self.scroll))
+            .map(|(index, _)| index)
     }
 
     fn visible_anchor(&self) -> Option<String> {

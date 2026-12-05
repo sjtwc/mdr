@@ -221,6 +221,20 @@ Ghostty headings use the styled fallback. `--text-sizing on` overrides the
 automatic check. A status warning explains the tmux fallback. Passthrough is a
 later milestone.
 
+## Performance
+
+The v1 target is a 200 KB document painted in under 80 ms with no image
+retransmission while scrolling. Layout dominates startup on code-heavy documents,
+so fenced code blocks are highlighted on scoped worker threads in chunks; documents
+with fewer than eight blocks stay on the single-threaded path. Syntect syntax and
+theme data are loaded once per process through `OnceLock` rather than on every
+reflow.
+
+`just bench` (or `cargo bench --bench render`) generates a ~200 KB document and
+reports parse, layout, and paint timings for styled and plain output. The benchmark
+warms caches first so it measures steady-state layout; the PTY startup measurement
+in the development guide covers process launch and first paint.
+
 ## Testing
 
 Protocol encoders, image decoding, layout, wrapping, tables, search matching,
@@ -228,7 +242,8 @@ highlight splitting, and Mermaid fallback states are unit-tested. Remote fetchin
 is tested against a local HTTP server, including content-type, size, SSRF, and
 disk-cache behavior; a real HTTPS JPEG test is ignored by default and run
 manually. Rendered output uses `insta` snapshots. TUI startup, piped stdin, help,
-search, TOC, scroll navigation, Mermaid rendering, graphics
-transmission/cleanup, and resize behavior use PTY tests; the graphics test forces
-`MDR_GRAPHICS=1` and checks transmit, place, and delete sequences. Real
-Kitty/Ghostty rendering remains a manual matrix.
+search, TOC, scroll navigation, resize anchoring, Mermaid rendering, graphics
+transmission/cleanup, and SIGINT/SIGTERM restoration use PTY tests. The graphics
+tests force `MDR_GRAPHICS=1` and check transmit, place, delete, and that scrolling
+does not retransmit. CLI tests cover missing paths, invalid configuration, broken
+pipes, and empty input. Real Kitty/Ghostty rendering remains a manual matrix.
