@@ -82,6 +82,7 @@ pub fn run() -> Result<()> {
             let max_image_rows = usize::from(config.images.max_image_height).max(1);
             let reader_options = ui::ReaderOptions {
                 name: input.name.clone(),
+                text: input.text.clone(),
                 path: input.path.clone(),
                 base_dir: base_dir.map(Path::to_path_buf),
                 width_cap: config.render.width,

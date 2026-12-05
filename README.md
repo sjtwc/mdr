@@ -42,6 +42,8 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - A right-hand contents sidebar appears on terminals at least 100 columns wide,
   with `Ctrl-l`/`Ctrl-h` focus switching and heading jumps. Narrow terminals keep
   the modal TOC.
+- `s` toggles a plain, soft-wrapped source view with its own scroll position and
+  search over the raw Markdown.
 
 ## Planned features
 
@@ -119,6 +121,7 @@ It is disabled under tmux and can be forced with `--text-sizing on` or
 | `]l` / `[l` | Next / previous link |
 | `Ctrl-o` / `Ctrl-i` | Jump back / forward |
 | `Ctrl-l` / `Ctrl-h` | Focus the sidebar / document |
+| `s` | Toggle source / rendered view |
 | `r` | Reload the file |
 | `F1` / `g?` | Help |
 | `q` / `Ctrl-C` | Quit |

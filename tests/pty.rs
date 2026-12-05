@@ -1456,3 +1456,153 @@ fn wide_terminals_toggle_the_sidebar_with_t() {
     let text = session.quit();
     assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
 }
+
+#[test]
+fn source_mode_toggles_and_hides_the_sidebar() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("source.md");
+    fs::write(
+        &document_path,
+        "# Alpha\n\n**bold** text\n\n```rust\nfn main() {}\n```\n",
+    )
+    .expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 120);
+    assert!(
+        session.wait_for("Contents", Duration::from_secs(5)),
+        "sidebar did not render"
+    );
+
+    let before = session.len();
+    session.send(b"s");
+    assert!(
+        session.wait_for("# Alpha", Duration::from_secs(5)),
+        "source mode did not show raw Markdown: {:?}",
+        session.text()
+    );
+    assert!(
+        session.wait_for_status("s rendered", Duration::from_secs(3)),
+        "source status was not shown: {:?}",
+        session.last_status()
+    );
+    let text = session.text();
+    assert!(
+        !text[before.min(text.len())..].contains("Contents"),
+        "sidebar should be hidden in source mode: {:?}",
+        &text[before.min(text.len())..]
+    );
+
+    session.send(b"s");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut rendered = false;
+    while Instant::now() < deadline {
+        if !session.last_status().contains("s rendered") {
+            rendered = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(rendered, "s did not return to rendered mode");
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn source_mode_keeps_separate_scroll_and_searches_raw_text() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("source-scroll.md");
+    let mut document = String::from("# Alpha\n\n");
+    for index in 0..60 {
+        document.push_str(&format!("line {index:03}\n\n"));
+    }
+    fs::write(&document_path, document).expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 120);
+    assert!(
+        session.wait_for_status(" 1:", Duration::from_secs(5)),
+        "initial rendered position was not line 1"
+    );
+
+    session.send(b"jjjjjjjjjjjjjjjjjjjj");
+    assert!(
+        session.wait_for_status(" 21:", Duration::from_secs(5)),
+        "rendered scroll did not reach line 21: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"s");
+    assert!(
+        session.wait_for_status(" 1:", Duration::from_secs(5)),
+        "source view did not start at its own line 1: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"jjjjjjjjjj");
+    assert!(
+        session.wait_for_status(" 11:", Duration::from_secs(5)),
+        "source scroll did not reach line 11: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"s");
+    assert!(
+        session.wait_for_status(" 21:", Duration::from_secs(5)),
+        "rendered scroll position was not restored: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"s");
+    assert!(
+        session.wait_for_status(" 11:", Duration::from_secs(5)),
+        "source scroll position was not restored: {:?}",
+        session.last_status()
+    );
+
+    session.send(b"/");
+    session.send(b"#");
+    assert!(
+        session.wait_for_status("/# [1/1]", Duration::from_secs(3)),
+        "search did not run over raw source lines: {:?}",
+        session.last_status()
+    );
+    session.send(b"\x1b");
+    thread::sleep(Duration::from_millis(250));
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}
+
+#[test]
+fn source_mode_reloads_raw_text() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("source-reload.md");
+    fs::write(&document_path, "# Alpha\n\nOld body\n").expect("write document");
+
+    let mut session = Session::start(plain_command(&document_path), 24, 80);
+    assert!(
+        session.wait_for("Alpha", Duration::from_secs(5)),
+        "initial document did not render"
+    );
+
+    session.send(b"s");
+    assert!(
+        session.wait_for("# Alpha", Duration::from_secs(5)),
+        "source mode did not render"
+    );
+
+    fs::write(&document_path, "# Alpha\n\nNew body\n").expect("rewrite document");
+    assert!(
+        session.wait_for("New body", Duration::from_secs(5)),
+        "source mode did not reload: {:?}",
+        session.text()
+    );
+    assert!(
+        session.wait_for_status("s rendered", Duration::from_secs(3)),
+        "source status was lost after reload: {:?}",
+        session.last_status()
+    );
+
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}

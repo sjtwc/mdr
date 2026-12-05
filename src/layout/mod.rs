@@ -178,6 +178,42 @@ pub fn layout(document: &Document, options: &LayoutOptions<'_>) -> RenderDoc {
 }
 
 /// Small documents are cheaper to highlight inline than to spread across threads.
+/// Render raw Markdown source as plain, soft-wrapped lines.
+///
+/// Tabs expand to spaces, control characters are dropped, and long lines wrap at
+/// `width`. No borders, line numbers, or syntax highlighting are added so copied
+/// text stays clean.
+#[must_use]
+pub fn source_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line> {
+    let width = width.max(10);
+    let style = TextStyle {
+        fg: Some(theme.body),
+        ..TextStyle::default()
+    };
+    let mut lines = Vec::new();
+    let source: Vec<&str> = if text.is_empty() {
+        vec![""]
+    } else {
+        text.lines().collect()
+    };
+
+    for line in source {
+        let line = sanitize(line);
+        if line.is_empty() {
+            lines.push(Line::blank());
+        } else {
+            for wrapped in wrap_spans(vec![Span::new(line, style)], width, width, false) {
+                lines.push(Line::new(wrapped, LineKind::Normal, 1));
+            }
+        }
+    }
+
+    while lines.last().is_some_and(Line::is_blank) {
+        lines.pop();
+    }
+    lines
+}
+
 const PARALLEL_MIN_BLOCKS: usize = 8;
 
 /// Highlight code on all cores when a document has many fenced blocks.
@@ -1331,7 +1367,7 @@ fn sanitize_url(url: &str) -> String {
 mod tests {
     use std::{collections::HashSet, sync::Arc};
 
-    use super::{LayoutOptions, LineKind, Span, TextStyle, layout, wrap_spans};
+    use super::{LayoutOptions, Line, LineKind, Span, TextStyle, layout, source_lines, wrap_spans};
     use crate::{
         doc::parse,
         image::{ImageAsset, ImageMap, MermaidMap, MermaidState, mermaid},
@@ -1353,6 +1389,21 @@ mod tests {
             styled: true,
             theme,
         }
+    }
+
+    #[test]
+    fn source_lines_expand_tabs_wrap_and_keep_blank_lines() {
+        let theme = Theme::dark();
+        let lines = source_lines(
+            "\tcode and a long line that wraps around the width\n\nlast\n",
+            20,
+            &theme,
+        );
+
+        assert!(lines[0].plain_text().starts_with("    code"));
+        assert!(lines.iter().all(|line| line.width() <= 20));
+        assert!(lines.iter().any(Line::is_blank));
+        assert!(lines.iter().any(|line| line.plain_text() == "last"));
     }
 
     #[test]
