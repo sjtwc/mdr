@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.9](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.8...v0.1.0-alpha.9) - 2026-12-05
+
+### Added
+
+- add background Mermaid rendering ([#37](https://github.com/sjtwc/mdr/pull/37))
+- add scroll-only read mode ([#35](https://github.com/sjtwc/mdr/pull/35))
+
+### Other
+
+- point install instructions at 0.1.0-alpha.8 ([#33](https://github.com/sjtwc/mdr/pull/33))
+
 ### Added
 
 - Mermaid fenced blocks render in a background worker with a compact placeholder
