@@ -498,11 +498,17 @@ impl<'a> Layout<'a> {
                 for spans in lines {
                     self.out.push(Line::new(spans, LineKind::Normal, 1));
                 }
-                self.blocks_with_prefix(rest, depth + 1, &rest_prefix);
+                self.blocks_with_prefix(rest, depth + 1, &rest_prefix, false, false);
             } else {
                 self.out
                     .push(Line::new(vec![first_prefix], LineKind::Normal, 1));
-                self.blocks_with_prefix(item.blocks.as_slice(), depth + 1, &rest_prefix);
+                self.blocks_with_prefix(
+                    item.blocks.as_slice(),
+                    depth + 1,
+                    &rest_prefix,
+                    false,
+                    false,
+                );
             }
         }
         self.push_blank();
@@ -516,7 +522,7 @@ impl<'a> Layout<'a> {
                 ..TextStyle::default()
             },
         );
-        self.blocks_with_prefix(blocks, depth, &prefix);
+        self.blocks_with_prefix(blocks, depth, &prefix, true, true);
         self.push_blank();
     }
 
@@ -544,7 +550,7 @@ impl<'a> Layout<'a> {
                 ..TextStyle::default()
             },
         );
-        self.blocks_with_prefix(blocks, depth, &prefix);
+        self.blocks_with_prefix(blocks, depth, &prefix, true, true);
         self.push_blank();
     }
 
@@ -735,11 +741,18 @@ impl<'a> Layout<'a> {
             1,
         ));
         let prefix = Span::new("  ", self.base_style());
-        self.blocks_with_prefix(blocks, 1, &prefix);
+        self.blocks_with_prefix(blocks, 1, &prefix, false, true);
         self.push_blank();
     }
 
-    fn blocks_with_prefix(&mut self, blocks: &[Block], depth: usize, prefix: &Span) {
+    fn blocks_with_prefix(
+        &mut self,
+        blocks: &[Block],
+        depth: usize,
+        prefix: &Span,
+        prefix_blanks: bool,
+        trim_trailing: bool,
+    ) {
         if blocks.is_empty() {
             return;
         }
@@ -748,8 +761,17 @@ impl<'a> Layout<'a> {
         let start = self.out.len();
         self.blocks(blocks, depth);
         self.width = original_width;
+
+        // Quotes and callouts let the enclosing block provide trailing spacing,
+        // then prefix every remaining line, including interior blanks, so the
+        // left border stays continuous.
+        if trim_trailing {
+            while self.out.len() > start && self.out.last().is_some_and(Line::is_blank) {
+                self.out.pop();
+            }
+        }
         for line in &mut self.out[start..] {
-            if !line.is_blank() {
+            if prefix_blanks || !line.is_blank() {
                 line.spans.insert(0, prefix.clone());
             }
         }
@@ -1237,11 +1259,18 @@ fn table_lines(
     let mut lines = Vec::new();
     lines.push(table_border(&widths, '┌', '┬', '┐', border));
     if !header.is_empty() {
-        lines.extend(table_row(header, &widths, alignments, header_style, border));
+        lines.extend(table_row(
+            header,
+            &widths,
+            alignments,
+            header_style,
+            border,
+            theme,
+        ));
         lines.push(table_border(&widths, '├', '┼', '┤', border));
     }
     for row in rows {
-        lines.extend(table_row(row, &widths, alignments, body, border));
+        lines.extend(table_row(row, &widths, alignments, body, border, theme));
     }
     lines.push(table_border(&widths, '└', '┴', '┘', border));
     lines
@@ -1270,54 +1299,79 @@ fn table_row(
     alignments: &[TableAlign],
     cell_style: TextStyle,
     border: TextStyle,
+    theme: &Theme,
 ) -> Vec<Line> {
-    let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(widths.len());
+    let mut wrapped: Vec<Vec<Vec<Span>>> = Vec::with_capacity(widths.len());
     for (column, width) in widths.iter().enumerate() {
-        let text = row
-            .get(column)
-            .map_or_else(String::new, |cell| plain_text(cell));
-        let text = sanitize(&text);
-        let spans = vec![Span::new(text, TextStyle::default())];
-        let mut lines: Vec<String> = wrap_spans(spans, *width, *width, true)
-            .into_iter()
-            .map(|spans| spans.iter().map(|span| span.text.as_str()).collect())
-            .collect();
+        let spans = row.get(column).map_or_else(Vec::new, |cell| {
+            inline_spans(cell, cell_style, theme, false)
+        });
+        let mut lines = wrap_spans(spans, *width, *width, true);
         if lines.is_empty() {
-            lines.push(String::new());
+            lines.push(Vec::new());
         }
         wrapped.push(lines);
     }
+
     let row_height = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let mut lines = Vec::new();
     for row_index in 0..row_height {
         let mut spans = vec![Span::new("│", border)];
         for (column, width) in widths.iter().enumerate() {
-            let text = wrapped
+            let cell = wrapped
                 .get(column)
                 .and_then(|lines| lines.get(row_index))
-                .map_or("", String::as_str);
+                .cloned()
+                .unwrap_or_default();
             let alignment = alignments.get(column).copied().unwrap_or(TableAlign::None);
-            let aligned = align_cell(text, *width, alignment);
-            spans.push(Span::new(format!(" {aligned} "), cell_style));
+            let aligned = align_spans(cell, *width, alignment, cell_style);
+            spans.push(Span::new(" ", cell_style));
+            spans.extend(aligned);
+            spans.push(Span::new(" ", cell_style));
             spans.push(Span::new("│", border));
         }
-        lines.push(Line::new(spans, LineKind::Table, 1));
+        lines.push(Line::new(merge_spans(spans), LineKind::Table, 1));
     }
     lines
 }
 
-fn align_cell(text: &str, width: usize, alignment: TableAlign) -> String {
-    let text_width = UnicodeWidthStr::width(text);
-    let padding = width.saturating_sub(text_width);
-    match alignment {
-        TableAlign::Right => format!("{}{text}", " ".repeat(padding)),
-        TableAlign::Center => {
-            let left = padding / 2;
-            let right = padding - left;
-            format!("{}{text}{}", " ".repeat(left), " ".repeat(right))
+fn merge_spans(spans: Vec<Span>) -> Vec<Span> {
+    let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let Some(last) = merged.last_mut() {
+            if last.style == span.style && last.link == span.link {
+                last.text.push_str(&span.text);
+                continue;
+            }
         }
-        TableAlign::None | TableAlign::Left => format!("{text}{}", " ".repeat(padding)),
+        merged.push(span);
     }
+    merged
+}
+
+fn align_spans(
+    spans: Vec<Span>,
+    width: usize,
+    alignment: TableAlign,
+    padding_style: TextStyle,
+) -> Vec<Span> {
+    let used: usize = spans.iter().map(Span::width).sum();
+    let padding = width.saturating_sub(used);
+    let (left, right) = match alignment {
+        TableAlign::Right => (padding, 0),
+        TableAlign::Center => (padding / 2, padding - padding / 2),
+        TableAlign::None | TableAlign::Left => (0, padding),
+    };
+
+    let mut aligned = Vec::with_capacity(spans.len() + 2);
+    if left > 0 {
+        aligned.push(Span::new(" ".repeat(left), padding_style));
+    }
+    aligned.extend(spans);
+    if right > 0 {
+        aligned.push(Span::new(" ".repeat(right), padding_style));
+    }
+    aligned
 }
 
 fn callout_color(theme: &Theme, kind: CalloutKind) -> Rgb {
@@ -1404,6 +1458,92 @@ mod tests {
         assert!(lines.iter().all(|line| line.width() <= 20));
         assert!(lines.iter().any(Line::is_blank));
         assert!(lines.iter().any(|line| line.plain_text() == "last"));
+    }
+
+    #[test]
+    fn table_cells_keep_emphasis_and_links() {
+        let document =
+            parse("| Head | Link |\n| --- | --- |\n| **bold** | [site](https://example.com) |\n");
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 60, false));
+
+        let bold = render
+            .lines
+            .iter()
+            .find(|line| line.plain_text().contains("bold"))
+            .expect("bold cell");
+        assert!(
+            bold.spans
+                .iter()
+                .any(|span| span.style.bold && span.text.contains("bold"))
+        );
+
+        let link = render
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.link.as_deref() == Some("https://example.com"))
+            .expect("link cell");
+        assert!(link.text.contains("site"));
+    }
+
+    #[test]
+    fn table_lines_stay_within_the_article_width() {
+        let document = parse(
+            "| First column | Second column | Third column |\n| --- | --- | --- |\n| a long value that wraps | another long value | 42 |\n",
+        );
+        let theme = Theme::dark();
+        for width in [20, 30, 40, 60, 100] {
+            let render = layout(&document, &options(&theme, width, false));
+            assert!(
+                render.lines.iter().all(|line| line.width() <= width),
+                "table exceeded width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn quote_blank_lines_keep_the_prefix() {
+        let document = parse("> first paragraph\n>\n> second paragraph\n");
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 40, false));
+
+        let start = render
+            .lines
+            .iter()
+            .position(|line| line.plain_text().starts_with('│'))
+            .expect("quote start");
+        let end = render
+            .lines
+            .iter()
+            .rposition(|line| line.plain_text().starts_with('│'))
+            .expect("quote end");
+        assert!(end > start);
+        for line in &render.lines[start..=end] {
+            assert!(
+                line.plain_text().starts_with('│'),
+                "missing quote prefix on {:?}",
+                line.plain_text()
+            );
+        }
+    }
+
+    #[test]
+    fn nested_callouts_keep_compound_prefixes() {
+        let document = parse("> [!NOTE]\n> outer\n>\n> > [!TIP]\n> > inner\n");
+        let theme = Theme::dark();
+        let render = layout(&document, &options(&theme, 40, false));
+
+        let inner = render
+            .lines
+            .iter()
+            .find(|line| line.plain_text().contains("inner"))
+            .expect("inner callout body");
+        assert!(
+            inner.plain_text().starts_with("│ │ "),
+            "nested callout prefix: {:?}",
+            inner.plain_text()
+        );
     }
 
     #[test]

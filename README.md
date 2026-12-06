@@ -25,7 +25,10 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 - Book-like layout: a 100-column cap, centered on wider terminals, with OSC 66
   heading scaling on Kitty and a styled bold/color fallback on Ghostty.
 - GFM callouts, task lists, strikethrough, autolinks, footnotes, description lists,
-  boxed tables, and syntax-highlighted code fences.
+  boxed tables with styled/wrapped cells, nested callouts/quotes, and
+  syntax-highlighted code fences.
+- Kitty and Ghostty render graphics directly; tmux falls back to styled text
+  without graphics.
 - OSC 8 clickable links, dark/light themes with `--theme`, and `NO_COLOR` support.
 - Local and remote PNG, JPEG, WebP, GIF, and SVG images render through Kitty
   graphics on Kitty and Ghostty; small images keep their natural size and large
@@ -49,8 +52,7 @@ through the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-p
 
 ## Planned features
 
-- Better table cell formatting and nested callouts.
-- Kitty and Ghostty first; tmux falls back to styled text without graphics.
+- Post-1.0: tmux passthrough plus WezTerm and iTerm2 support.
 
 ## Install
 
