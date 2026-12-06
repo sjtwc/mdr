@@ -48,8 +48,33 @@ Footnote here.[^one]
 [^one]: The footnote definition.
 "#;
 
+const LAYOUT_SAMPLE: &str = r#"# Layout
+
+| Feature | Example | Value |
+| :--- | :---: | ---: |
+| **bold** | [`code`](https://example.com) | 42 |
+| *italic* | plain | 7 |
+
+> Outer quote with **bold** text.
+>
+> > [!TIP]
+> > Inner callout with `code`.
+>
+> Back to the quote.
+
+> [!NOTE]
+> Outer callout.
+>
+> > [!WARNING]
+> > Nested callout with a longer line that wraps inside the available width.
+"#;
+
 fn render(theme: &Theme, styled: bool, text_sizing: bool, width: usize) -> String {
-    let document = parse(SAMPLE);
+    render_text(SAMPLE, theme, styled, text_sizing, width)
+}
+
+fn render_text(text: &str, theme: &Theme, styled: bool, text_sizing: bool, width: usize) -> String {
+    let document = parse(text);
     let laid_out = layout(
         &document,
         &LayoutOptions {
@@ -93,4 +118,22 @@ fn m1_dark_text_sizing() {
 fn m1_narrow_plain() {
     let theme = Theme::light();
     insta::assert_snapshot!("m1_narrow_plain", render(&theme, false, false, 40));
+}
+
+#[test]
+fn m8_styled_table_and_nesting() {
+    let theme = Theme::dark();
+    insta::assert_snapshot!(
+        "m8_styled_table_and_nesting",
+        render_text(LAYOUT_SAMPLE, &theme, true, false, 60)
+    );
+}
+
+#[test]
+fn m8_nested_plain() {
+    let theme = Theme::light();
+    insta::assert_snapshot!(
+        "m8_nested_plain",
+        render_text(LAYOUT_SAMPLE, &theme, false, false, 60)
+    );
 }

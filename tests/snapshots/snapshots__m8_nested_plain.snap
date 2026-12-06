@@ -1,0 +1,26 @@
+---
+source: tests/snapshots.rs
+expression: "render_text(LAYOUT_SAMPLE, &theme, false, false, 60)"
+---
+# Layout
+
+┌─────────┬─────────┬───────┐
+│ Feature │ Example │ Value │
+├─────────┼─────────┼───────┤
+│ bold    │  code   │    42 │
+│ italic  │  plain  │     7 │
+└─────────┴─────────┴───────┘
+
+│ Outer quote with bold text.
+│ 
+│ ▌ 💡 Tip
+│ │ Inner callout with code.
+│ 
+│ Back to the quote.
+
+▌ 🛈 Note
+│ Outer callout.
+│ 
+│ ▌ ⚠ Warning
+│ │ Nested callout with a longer line that wraps inside the
+│ │ available width.

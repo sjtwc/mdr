@@ -112,6 +112,14 @@ heading, and mouse jumps. `F1` or `g?` opens help; the full-screen clear is avoi
 so graphics survive redraws. A future View/Select mode can add a column cursor and
 restore cursor-relative motions.
 
+## Layout
+
+The layout pass turns the document IR into styled `Line`s. Tables compute natural
+column widths, shrink proportionally to the article, and wrap each cell with its
+inline styles and links intact; alignment is applied per wrapped line. Quotes and
+callouts reduce the content width by their prefix and re-apply that prefix to every
+body line, including interior blanks, so nested borders stay continuous.
+
 ## Modules
 
 | Module | Responsibility |
@@ -285,9 +293,9 @@ in the development guide covers process launch and first paint.
 
 ## Testing
 
-Protocol encoders, image decoding, layout, wrapping, tables, search matching,
-highlight splitting, Mermaid fallback states, and watch fingerprints/debounce are
-unit-tested. Remote fetching is tested against a local HTTP server, including
+Protocol encoders, image decoding, layout, wrapping, styled table cells, nested
+quote/callout prefixes, search matching, highlight splitting, Mermaid fallback
+states, and watch fingerprints/debounce are unit-tested. Remote fetching is tested against a local HTTP server, including
 content-type, size, SSRF, and disk-cache behavior; a real HTTPS JPEG test is
 ignored by default and run manually. Rendered output uses `insta` snapshots. TUI
 startup, piped stdin, help, search, TOC, sidebar focus/jump/resize, source

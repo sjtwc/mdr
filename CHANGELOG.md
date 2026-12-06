@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read errors or deleted files keep the previous document visible with a status
   message, and recreated files reload normally.
 
+### Changed
+
+- Table cells preserve bold, italic, inline-code, and link styling while wrapping;
+  alignment now operates on styled spans.
+- Quotes and callouts keep their left border on interior blank lines, including
+  nested quotes and callouts.
+
 ## [0.1.0](https://github.com/sjtwc/mdr/compare/v0.1.0-alpha.10...v0.1.0) - 2026-12-05
 
 ### Changed
