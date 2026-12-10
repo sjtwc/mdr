@@ -1,16 +1,25 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 
-use crate::options::{MermaidMode, TextSizingMode, ThemeChoice};
+use crate::options::{MermaidMode, SidebarMode, TextSizingMode, ThemeChoice};
 
 /// A fast, native Markdown reader for Kitty-compatible terminals.
 #[derive(Debug, Parser)]
-#[command(name = "mdr", version, about, long_about = None)]
+#[command(
+    name = "mdr",
+    version,
+    about,
+    long_about = None,
+    args_conflicts_with_subcommands = true
+)]
 pub struct Cli {
     /// Markdown file, or '-' for stdin.
     #[arg(value_name = "FILE")]
     pub file: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Option<Command>,
 
     /// Write the rendered document to stdout instead of opening the reader.
     #[arg(short = 'p', long, conflicts_with = "tui")]
@@ -48,6 +57,14 @@ pub struct Cli {
     #[arg(long, value_name = "N")]
     pub width: Option<u16>,
 
+    /// Sidebar visibility policy.
+    #[arg(long, value_enum)]
+    pub sidebar: Option<SidebarMode>,
+
+    /// Sidebar width in terminal cells.
+    #[arg(long, value_name = "N")]
+    pub sidebar_width: Option<u16>,
+
     /// Disable images and show captions only.
     #[arg(long)]
     pub no_images: bool,
@@ -61,10 +78,46 @@ pub struct Cli {
     pub no_watch: bool,
 
     /// Config file path.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     pub config: Option<PathBuf>,
+
+    /// Ignore project .mdr.toml files.
+    #[arg(long, global = true)]
+    pub no_project_config: bool,
 
     /// Disable color output.
     #[arg(long)]
     pub no_color: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Inspect and manage configuration.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Print the user config path.
+    Path,
+    /// Print the effective configuration.
+    Show {
+        /// Document path used to discover a project .mdr.toml.
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+    /// Validate configuration and report warnings.
+    Validate {
+        /// Document path used to discover a project .mdr.toml.
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
+    },
+    /// Write a commented default config.
+    Init {
+        #[arg(long)]
+        force: bool,
+    },
 }

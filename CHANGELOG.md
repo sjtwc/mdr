@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Layered configuration: defaults, user TOML, project `.mdr.toml`, environment,
+  then CLI. Project files are discovered upward from the document.
+- `mdr config path`, `mdr config show`, `mdr config validate`, and
+  `mdr config init` commands.
+- `[ui]` sidebar mode/width/threshold and `[reader]` watch timing settings.
+- `cache_dir` and `MDR_CACHE_DIR` for the image/Mermaid cache root.
+- `--sidebar`, `--sidebar-width`, and `--no-project-config` flags.
+- Validation clamps numeric ranges and warns about unknown config keys.
 - A right-hand contents sidebar appears on terminals at least 100 columns wide.
   `Ctrl-l`/`Ctrl-h` switch focus, `j`/`k` and `Enter` navigate headings, and
   `t` toggles the pane while narrow terminals keep the modal TOC.

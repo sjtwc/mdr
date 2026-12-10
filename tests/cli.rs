@@ -209,3 +209,132 @@ fn empty_document_prints_nothing() {
     assert!(output.status.success());
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn config_path_prints_the_selected_path() {
+    let dir = tempdir().expect("temp dir");
+    let path = dir.path().join("config.toml");
+    let output = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("path")
+        .arg("--config")
+        .arg(&path)
+        .output()
+        .expect("run mdr config path");
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        path.display().to_string()
+    );
+}
+
+#[test]
+fn config_show_includes_ui_and_reader_sections() {
+    let dir = tempdir().expect("temp dir");
+    let missing = dir.path().join("missing.toml");
+    let output = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("show")
+        .arg("--config")
+        .arg(&missing)
+        .output()
+        .expect("run mdr config show");
+
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("[ui]"));
+    assert!(text.contains("sidebar = \"auto\""));
+    assert!(text.contains("[reader]"));
+    assert!(text.contains("watch_debounce_ms"));
+}
+
+#[test]
+fn config_validate_reports_ok() {
+    let dir = tempdir().expect("temp dir");
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[render]\nwidth = 80\n").expect("write config");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("validate")
+        .arg("--config")
+        .arg(&path)
+        .output()
+        .expect("run mdr config validate");
+
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("config ok"));
+}
+
+#[test]
+fn config_init_writes_and_refuses_to_overwrite() {
+    let dir = tempdir().expect("temp dir");
+    let path = dir.path().join("nested").join("config.toml");
+
+    let first = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("init")
+        .arg("--config")
+        .arg(&path)
+        .output()
+        .expect("run mdr config init");
+    assert!(first.status.success());
+    assert!(path.exists());
+    assert!(
+        fs::read_to_string(&path)
+            .expect("read config")
+            .contains("[ui]")
+    );
+
+    let second = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("init")
+        .arg("--config")
+        .arg(&path)
+        .output()
+        .expect("run mdr config init again");
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already exists"));
+
+    let forced = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("init")
+        .arg("--force")
+        .arg("--config")
+        .arg(&path)
+        .output()
+        .expect("run mdr config init --force");
+    assert!(forced.status.success());
+}
+
+#[test]
+fn project_config_layers_over_user_config() {
+    let dir = tempdir().expect("temp dir");
+    let nested = dir.path().join("sub");
+    fs::create_dir_all(&nested).expect("create nested dir");
+    fs::write(
+        dir.path().join(".mdr.toml"),
+        "[render]\nwidth = 70\ntheme = \"dark\"\n[ui]\nsidebar = \"off\"\n",
+    )
+    .expect("write project config");
+    let document = nested.join("doc.md");
+    fs::write(&document, "# Doc\n").expect("write document");
+    let user_config = dir.path().join("user.toml");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mdr"))
+        .arg("config")
+        .arg("show")
+        .arg("--file")
+        .arg(&document)
+        .arg("--config")
+        .arg(&user_config)
+        .output()
+        .expect("run mdr config show");
+
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("width = 70"));
+    assert!(text.contains("theme = \"dark\""));
+    assert!(text.contains("sidebar = \"off\""));
+}

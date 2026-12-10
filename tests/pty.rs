@@ -1654,3 +1654,53 @@ fn select_mode_releases_and_restores_the_mouse() {
     let text = session.quit();
     assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
 }
+
+#[test]
+fn configured_sidebar_modes_are_respected() {
+    let dir = tempdir().expect("temp dir");
+    let document_path = dir.path().join("config-sidebar.md");
+    fs::write(
+        &document_path,
+        "# Alpha\n\nBody.\n\n## Beta\n\nMore body.\n",
+    )
+    .expect("write document");
+
+    let off_config = dir.path().join("off.toml");
+    fs::write(&off_config, "[ui]\nsidebar = \"off\"\n").expect("write off config");
+    let mut command = plain_command(&document_path);
+    command.arg("--config");
+    command.arg(&off_config);
+    let mut session = Session::start(command, 24, 120);
+    assert!(
+        session.wait_for("Alpha", Duration::from_secs(5)),
+        "document did not render"
+    );
+    assert!(
+        !session.text().contains("Contents"),
+        "sidebar = off still rendered the sidebar"
+    );
+    session.send(b"t");
+    assert!(
+        session.wait_for("TOC  j/k select", Duration::from_secs(3)),
+        "t did not fall back to the modal TOC when the sidebar is off: {:?}",
+        session.text()
+    );
+    session.send(b"\x1b");
+    thread::sleep(Duration::from_millis(250));
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+
+    let on_config = dir.path().join("on.toml");
+    fs::write(&on_config, "[ui]\nsidebar = \"on\"\n").expect("write on config");
+    let mut command = plain_command(&document_path);
+    command.arg("--config");
+    command.arg(&on_config);
+    let session = Session::start(command, 24, 80);
+    assert!(
+        session.wait_for("Contents", Duration::from_secs(5)),
+        "sidebar = on did not render at 80 columns: {:?}",
+        session.text()
+    );
+    let text = session.quit();
+    assert!(!text.to_lowercase().contains("panicked"), "reader panicked");
+}

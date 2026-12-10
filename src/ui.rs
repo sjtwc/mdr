@@ -33,17 +33,17 @@ use crate::{
     },
     kitty::{self, Registry, SourceRect},
     layout::{self, GraphicCell, LayoutOptions, Line, LineKind, Span, TextStyle},
+    options::SidebarMode,
     render::paint,
     term::TerminalGuard,
     theme::{Rgb, Theme},
-    watch::{self, FileWatcher},
+    watch::FileWatcher,
 };
 
 const SCROLL_POLL: Duration = Duration::from_millis(100);
 const PENDING_TIMEOUT: Duration = Duration::from_millis(700);
 const HALF_PAGE_MIN: usize = 1;
-const SIDEBAR_WIDTH: usize = 28;
-const SIDEBAR_MIN_COLUMNS: u16 = 100;
+const FORCED_SIDEBAR_MIN_COLUMNS: u16 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Direction {
@@ -124,7 +124,12 @@ pub struct ReaderOptions {
     pub graphics: bool,
     pub max_image_rows: usize,
     pub text_sizing: bool,
+    pub sidebar: SidebarMode,
+    pub sidebar_width: u16,
+    pub sidebar_min_columns: u16,
     pub watch: bool,
+    pub watch_debounce: Duration,
+    pub watch_poll: Duration,
     pub remote: RemoteConfig,
     pub mermaid: MermaidOptions,
 }
@@ -185,6 +190,11 @@ struct App<'a> {
     sidebar_index: usize,
     sidebar_scroll: usize,
     sidebar_left: usize,
+    sidebar_mode: SidebarMode,
+    sidebar_width: u16,
+    sidebar_min_columns: u16,
+    watch_debounce: Duration,
+    watch_poll: Duration,
     screen_width: u16,
     screen_height: u16,
     images_enabled: bool,
@@ -242,12 +252,17 @@ impl<'a> App<'a> {
             width_cap: options.width_cap,
             article_width: usize::from(options.width_cap),
             article_left: 0,
-            sidebar_pref: true,
+            sidebar_pref: options.sidebar != SidebarMode::Off,
             sidebar_visible: false,
             sidebar_focused: false,
             sidebar_index: 0,
             sidebar_scroll: 0,
             sidebar_left: 0,
+            sidebar_mode: options.sidebar,
+            sidebar_width: options.sidebar_width,
+            sidebar_min_columns: options.sidebar_min_columns,
+            watch_debounce: options.watch_debounce,
+            watch_poll: options.watch_poll,
             screen_width: 80,
             screen_height: 24,
             images_enabled: options.images_enabled,
@@ -303,13 +318,13 @@ impl<'a> App<'a> {
 
         match &mut self.watcher {
             Some(watcher) => watcher.retarget(targets),
-            None => self.watcher = Some(FileWatcher::new(targets, watch::DEBOUNCE)),
+            None => self.watcher = Some(FileWatcher::new(targets, self.watch_debounce)),
         }
         self.last_watch_poll = Instant::now();
     }
 
     fn poll_watch(&mut self) -> bool {
-        if self.watcher.is_none() || self.last_watch_poll.elapsed() < watch::POLL_INTERVAL {
+        if self.watcher.is_none() || self.last_watch_poll.elapsed() < self.watch_poll {
             return false;
         }
         self.last_watch_poll = Instant::now();
@@ -447,7 +462,14 @@ impl<'a> App<'a> {
         let scroll_anchor = self.visible_anchor();
         self.screen_width = columns.max(1);
         self.screen_height = rows.max(1);
-        let geometry = sidebar_geometry(self.screen_width, self.width_cap, false);
+        let geometry = sidebar_geometry(
+            self.screen_width,
+            self.width_cap,
+            SidebarMode::Off,
+            self.sidebar_width,
+            self.sidebar_min_columns,
+            false,
+        );
         self.sidebar_visible = false;
         self.sidebar_focused = false;
         self.sidebar_left = geometry.sidebar_left;
@@ -532,7 +554,14 @@ impl<'a> App<'a> {
         self.cell_height = cell_height;
         self.screen_width = columns.max(1);
         self.screen_height = rows.max(1);
-        let geometry = sidebar_geometry(self.screen_width, self.width_cap, self.sidebar_pref);
+        let geometry = sidebar_geometry(
+            self.screen_width,
+            self.width_cap,
+            self.sidebar_mode,
+            self.sidebar_width,
+            self.sidebar_min_columns,
+            self.sidebar_pref,
+        );
         self.sidebar_visible = geometry.visible;
         self.sidebar_left = geometry.sidebar_left;
         self.article_left = geometry.article_left;
@@ -1308,7 +1337,12 @@ impl<'a> App<'a> {
             self.status_message = Some("outline unavailable in source mode".to_string());
             return;
         }
-        if self.screen_width < SIDEBAR_MIN_COLUMNS {
+        if self.sidebar_mode == SidebarMode::Off
+            || (self.sidebar_mode == SidebarMode::Auto
+                && self.screen_width < self.sidebar_min_columns)
+            || (self.sidebar_mode == SidebarMode::On
+                && self.screen_width < FORCED_SIDEBAR_MIN_COLUMNS)
+        {
             self.open_toc();
             return;
         }
@@ -1848,9 +1882,21 @@ struct SidebarGeometry {
     sidebar_left: usize,
 }
 
-fn sidebar_geometry(columns: u16, width_cap: u16, prefer_sidebar: bool) -> SidebarGeometry {
+fn sidebar_geometry(
+    columns: u16,
+    width_cap: u16,
+    mode: SidebarMode,
+    sidebar_width: u16,
+    min_columns: u16,
+    prefer_sidebar: bool,
+) -> SidebarGeometry {
     let columns = usize::from(columns.max(1));
-    let visible = prefer_sidebar && columns >= usize::from(SIDEBAR_MIN_COLUMNS);
+    let visible = prefer_sidebar
+        && mode != SidebarMode::Off
+        && match mode {
+            SidebarMode::On => columns >= usize::from(FORCED_SIDEBAR_MIN_COLUMNS),
+            SidebarMode::Auto | SidebarMode::Off => columns >= usize::from(min_columns),
+        };
 
     if !visible {
         let available = columns.saturating_sub(2).max(10);
@@ -1863,7 +1909,9 @@ fn sidebar_geometry(columns: u16, width_cap: u16, prefer_sidebar: bool) -> Sideb
         };
     }
 
-    let sidebar_left = columns.saturating_sub(SIDEBAR_WIDTH);
+    let max_sidebar = (columns / 2).max(8);
+    let sidebar_width = usize::from(sidebar_width).clamp(8, max_sidebar);
+    let sidebar_left = columns.saturating_sub(sidebar_width);
     let article_area = sidebar_left.saturating_sub(1).max(10);
     let available = article_area.saturating_sub(2).max(10);
     let width = available.min(usize::from(width_cap)).max(10);
@@ -2261,13 +2309,13 @@ fn truncate_to_width(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Direction, Highlight, Match, SIDEBAR_MIN_COLUMNS, SIDEBAR_WIDTH, apply_highlights,
-        build_matcher, choose_match, compute_matches, crop_rect, open_url, sidebar_geometry,
-        step_index, viewport_image_rows,
+        Direction, Highlight, Match, apply_highlights, build_matcher, choose_match,
+        compute_matches, crop_rect, open_url, sidebar_geometry, step_index, viewport_image_rows,
     };
     use crate::{
         image::ImageAsset,
         layout::{GraphicCell, Line, LineKind, Span, TextStyle},
+        options::SidebarMode,
     };
 
     fn line(text: &str) -> Line {
@@ -2368,7 +2416,7 @@ mod tests {
 
     #[test]
     fn sidebar_hides_below_the_threshold() {
-        let geometry = sidebar_geometry(80, 100, true);
+        let geometry = sidebar_geometry(80, 100, SidebarMode::Auto, 28, 100, true);
         assert!(!geometry.visible);
         assert_eq!(geometry.sidebar_left, 0);
         assert_eq!(geometry.article_width, 78);
@@ -2376,17 +2424,29 @@ mod tests {
 
     #[test]
     fn sidebar_reserves_the_right_column() {
-        let geometry = sidebar_geometry(120, 100, true);
+        let geometry = sidebar_geometry(120, 100, SidebarMode::Auto, 28, 100, true);
         assert!(geometry.visible);
-        assert_eq!(geometry.sidebar_left, 120 - SIDEBAR_WIDTH);
+        assert_eq!(geometry.sidebar_left, 120 - 28);
         assert_eq!(geometry.article_left, 1);
         assert_eq!(geometry.article_width, 89);
     }
 
     #[test]
     fn preference_can_hide_a_wide_sidebar() {
-        let geometry = sidebar_geometry(SIDEBAR_MIN_COLUMNS, 100, false);
+        let geometry = sidebar_geometry(100, 100, SidebarMode::Auto, 28, 100, false);
         assert!(!geometry.visible);
+    }
+
+    #[test]
+    fn sidebar_modes_control_visibility() {
+        let off = sidebar_geometry(120, 100, SidebarMode::Off, 28, 100, true);
+        assert!(!off.visible);
+
+        let on_narrow = sidebar_geometry(60, 100, SidebarMode::On, 28, 100, true);
+        assert!(on_narrow.visible);
+
+        let on_tiny = sidebar_geometry(40, 100, SidebarMode::On, 28, 100, true);
+        assert!(!on_tiny.visible);
     }
 
     #[test]
