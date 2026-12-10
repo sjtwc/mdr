@@ -114,7 +114,18 @@ Development uses the same config as release:
 ~/.cache/mdr/
 ```
 
-Use `MDR_CONFIG` to point at a temporary config while testing.
+Layering is defaults → user config → project `.mdr.toml` → environment → CLI.
+Use `MDR_CONFIG` or `--config` to point at a temporary config while testing, and
+`--no-project-config` when a nearby `.mdr.toml` would interfere.
+
+```bash
+cargo run -- config init --config /tmp/mdr.toml
+cargo run -- config show --config /tmp/mdr.toml
+cargo run -- config validate --config /tmp/mdr.toml
+```
+
+Tests cover merge precedence, legacy `watch`, project discovery, clamping, and
+unknown-key warnings. Unknown keys warn but do not prevent reading.
 
 ## Repository settings
 

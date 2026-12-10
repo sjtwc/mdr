@@ -9,7 +9,7 @@ use clap::{CommandFactory, Parser};
 
 use crate::{
     cli::Cli,
-    config::Config,
+    config::{self, Config},
     doc, image, kitty,
     layout::{self, LayoutOptions},
     render::paint,
@@ -24,18 +24,29 @@ pub fn run() -> Result<()> {
     let cli = Cli::parse();
     term::install_panic_hook();
 
+    if let Some(crate::cli::Command::Config { command }) = cli.command.as_ref() {
+        return config::run_command(command, &cli);
+    }
+
     let Some(input) = source::read_document(&cli)? else {
         print_help()?;
         return Ok(());
     };
 
-    let config = match Config::load(cli.config.as_deref()) {
+    let config = match Config::load(
+        cli.config.as_deref(),
+        input.path.as_deref(),
+        cli.no_project_config,
+    ) {
         Ok(config) => config.with_cli(&cli),
         Err(error) => {
             eprintln!("mdr: config: {error:#}; using defaults");
             Config::default().with_cli(&cli)
         }
     };
+    for warning in &config.warnings {
+        eprintln!("mdr: config: {warning}");
+    }
 
     match source::choose_mode(&cli)? {
         Mode::Tui => {
@@ -44,6 +55,7 @@ pub fn run() -> Result<()> {
             let text_sizing = config.text_sizing_enabled();
             let graphics = config.images.enabled && kitty::probe::detect().graphics;
             let base_dir = input.path.as_deref().and_then(Path::parent);
+            let cache_dir = config.cache_dir.clone().or_else(image::default_cache_dir);
             let remote_config = image::RemoteConfig {
                 enabled: config.images.remote,
                 allow_http: config.images.allow_http,
@@ -51,7 +63,7 @@ pub fn run() -> Result<()> {
                 timeout: Duration::from_secs(config.images.timeout_seconds),
                 max_bytes: config.images.max_bytes,
                 max_pixels: config.images.max_pixels,
-                cache_dir: image::default_cache_dir(),
+                cache_dir: cache_dir.clone(),
                 cache_max_bytes: config.images.cache_mb.saturating_mul(1024 * 1024),
             };
             let mermaid_command = if graphics && config.images.enabled {
@@ -66,7 +78,7 @@ pub fn run() -> Result<()> {
             };
             let mermaid_options = image::MermaidOptions {
                 command: mermaid_command,
-                cache_dir: image::default_cache_dir(),
+                cache_dir,
                 cache_max_bytes: config.images.cache_mb.saturating_mul(1024 * 1024),
                 timeout: Duration::from_secs(20),
                 dark: theme.dark,
@@ -90,7 +102,12 @@ pub fn run() -> Result<()> {
                 graphics,
                 max_image_rows,
                 text_sizing,
-                watch: config.watch,
+                sidebar: config.ui.sidebar,
+                sidebar_width: config.ui.sidebar_width,
+                sidebar_min_columns: config.ui.sidebar_min_columns,
+                watch: config.reader.watch,
+                watch_debounce: config.reader.watch_debounce(),
+                watch_poll: config.reader.watch_poll(),
                 remote: remote_config,
                 mermaid: mermaid_options,
             };

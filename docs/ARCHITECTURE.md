@@ -120,12 +120,21 @@ inline styles and links intact; alignment is applied per wrapped line. Quotes an
 callouts reduce the content width by their prefix and re-apply that prefix to every
 body line, including interior blanks, so nested borders stay continuous.
 
+## Configuration
+
+Configuration is layered: built-in defaults, user TOML, project `.mdr.toml`,
+environment, then CLI. Files are parsed into `toml::Value`, deep-merged, and then
+deserialized, so a project file only overrides the keys it sets. Validation clamps
+numeric ranges and reports unknown keys without preventing the document from
+opening. `mdr config path/show/validate/init` handles settings without reading a
+document.
+
 ## Modules
 
 | Module | Responsibility |
 | --- | --- |
 | `cli` | argument parsing and mode selection |
-| `config` | TOML config, defaults, env overrides |
+| `config` | layered TOML config, project discovery, validation, `mdr config` commands |
 | `source` | file, stdin, `/dev/tty` setup |
 | `doc` | document IR, comrak parsing, normalization |
 | `layout` | display width, wrapping, tables, graphic boxes, anchors |

@@ -104,6 +104,63 @@ parses but does not render OSC 66, so headings use the styled fallback there.
 It is disabled under tmux and can be forced with `--text-sizing on` or
 `MDR_TEXT_SIZING=1`.
 
+## Configuration
+
+`mdr` layers settings in this order:
+
+1. built-in defaults
+2. user config (`$XDG_CONFIG_HOME/mdr/config.toml`, `--config`, or `MDR_CONFIG`)
+3. project `.mdr.toml` discovered upward from the document
+4. environment variables
+5. CLI flags
+
+```bash
+mdr config init       # write a commented user config
+mdr config path       # print the user config path
+mdr config show       # print the effective configuration
+mdr config validate   # parse, clamp, and report warnings
+```
+
+Use `mdr config show --file doc.md` to include that document's project config,
+and `--no-project-config` to ignore project files.
+
+```toml
+cache_dir = ""              # default XDG cache; MDR_CACHE_DIR overrides
+
+[render]
+width = 100                 # 20..=240
+theme = "auto"              # auto | light | dark
+text_sizing = "auto"        # auto | on | off
+
+[ui]
+sidebar = "auto"            # auto | on | off
+sidebar_width = 28          # 16..=48
+sidebar_min_columns = 100   # 60..=240
+
+[reader]
+watch = true
+watch_debounce_ms = 250     # 50..=5000
+watch_poll_ms = 400         # 50..=5000
+
+[images]
+enabled = true
+remote = true
+allow_http = false
+timeout_seconds = 10        # 1..=300
+max_bytes = 10485760
+max_pixels = 67108864
+cache_mb = 256              # 0..=4096
+max_image_height = 30       # 1..=200
+
+[mermaid]
+mode = "auto"               # auto | on | off
+cmd = ""
+```
+
+The legacy top-level `watch` is still accepted when `[reader].watch` is absent.
+Environment variables include `MDR_CONFIG`, `MDR_CACHE_DIR`, `MDR_TEXT_SIZING`,
+`MDR_MERMAID_CMD`, `MDR_GRAPHICS`, `MDR_ALLOW_PRIVATE_NETWORK`, and `NO_COLOR`.
+
 ## Keys
 
 | Key | Action |
